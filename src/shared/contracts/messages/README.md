@@ -118,8 +118,16 @@ How an inspection runs:
 | `core.inspection-status` | quorum queue, durable | the same arguments with `core.inspection-status`; bound with the four ai → core inspection keys |
 | `core.inspection-status.dead-letter` | quorum queue, durable | bound to `normetry.dead-letter` with `core.inspection-status` |
 
-- Each service declares both exchanges and the queues it consumes, with their bindings and dead-letter queue, at startup. Declarations are idempotent, but their arguments must match this table exactly, or the broker closes the channel with `PRECONDITION_FAILED`.
-- Publishers use publisher confirms and the `mandatory` flag. A message the broker cannot route (the consumer has not declared its queue yet) comes back and counts as a failed publish to retry, never as sent.
+- The broker declares this topology: it imports `deploy/rabbitmq/definitions.json` at every start, before it accepts connections. The services declare nothing; each looks up what it uses (passively, or by consuming it) and fails with `NOT_FOUND` when it is missing. A change to this table changes that file in the same pull request.
+- Each service connects as its own broker user, created by the same file:
+
+| User | Publishes to `normetry.events` (topic permission) | Consumes |
+|---|---|---|
+| `normetry-core` | `document.uploaded.*`, `document.deleted.*`, `inspection.requested.*` | `core.document-status`, `core.inspection-status` |
+| `normetry-ai` | `document.ingestion-started.*`, `document.indexed.*`, `document.ingestion-failed.*`, `inspection.started.*`, `inspection.progressed.*`, `inspection.completed.*`, `inspection.failed.*` | `ai.documents`, `ai.inspections` |
+
+- Neither user may configure anything (`^$`), write to any exchange but `normetry.events` (so not the default exchange) or read anything but its own queues (so not the dead-letter queues, which an operator reads). A user that could declare an exchange could bind it into `normetry.events` and publish through it past the routing-key check, so declaring stays with the broker. Anything else closes the channel with `ACCESS_REFUSED`, so one service's credential cannot publish the other service's messages.
+- Publishers use publisher confirms and the `mandatory` flag. A message the broker cannot route (its queue was deleted) comes back and counts as a failed publish to retry, never as sent.
 
 ## Delivery and retries
 
@@ -141,3 +149,4 @@ How an inspection runs:
 
 - Python (`src/ai/tests/test_contracts.py`): every schema is valid 2020-12; every fixture validates (or, the invalid ones, fails exactly one rule) against its schema and against the Python models; the models' own output validates against the schemas; the required fields match `published.json`.
 - .NET (`src/core/tests/Normetry.UnitTests/Messaging/MessageContractTests.cs`): every schema is valid 2020-12; every fixture validates (or, the invalid ones, fails) against its schema and is read (or refused) by the core's `MessageJson`; what the core writes for each message validates against its schema and reads back the same.
+- Broker users (`src/core/tests/Normetry.IntegrationTests/Messaging/BrokerPermissionsTests.cs`): a broker loaded with the AppHost's definitions holds this topology with these arguments, and each user publishes and consumes exactly what the table above gives it and is refused the rest. The Python broker tests (`src/ai/tests/test_rabbitmq.py`) run the AI service's consumers as `normetry-ai` on the same definitions.
