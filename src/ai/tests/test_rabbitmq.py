@@ -1,9 +1,13 @@
-"""The consumer against a real RabbitMQ (Testcontainers) and the shared PostgreSQL, with a fake blob
-store and embedder: topology, AMQP properties, trace propagation, quorum-queue delivery counting
-and dead-lettering. Skipped without Docker, except in CI (`CI` set)."""
+"""The consumers against a real RabbitMQ (Testcontainers) and the shared PostgreSQL, with a fake
+blob store and embedder. The broker loads deploy/rabbitmq/definitions.json as the AppHost's does,
+and the service connects as its own broker user, which declares nothing: topology, AMQP
+properties, trace propagation, quorum-queue delivery counting and dead-lettering. The test's side
+(the core) connects as an administrator. Skipped without Docker, except in CI (`CI` set)."""
 
 import asyncio
+import base64
 import hashlib
+import json
 import os
 import secrets
 from collections.abc import Iterator
@@ -12,7 +16,7 @@ from uuid import UUID, uuid4
 
 import aio_pika
 import pytest
-from conftest import TOKEN
+from conftest import RABBITMQ, TOKEN, broker_definitions
 from docker.errors import DockerException
 from fakes import FakeContainer, FakeEmbedder
 from fastapi.testclient import TestClient
@@ -50,14 +54,50 @@ RESULT_KEYS = [
 TRACE_ID = "4bf92f3577b34da6a3ce929d0e0e4736"
 
 
+AI_USER = "normetry-ai"
+ADMIN = "admin"
+
+
+def password_hash(password: str) -> str:
+    """RabbitMQ's SHA-256 password hash: base64 of a random 4-byte salt followed by the SHA-256 of
+    the salt and the UTF-8 password (as the AppHost's BrokerDefinitions computes it)."""
+    salt = secrets.token_bytes(4)
+    return base64.b64encode(salt + hashlib.sha256(salt + password.encode()).digest()).decode()
+
+
+def completed_definitions(passwords: dict[str, str]) -> bytes:
+    """The broker definitions with the AI service user's password and an administrator."""
+    definitions = broker_definitions()
+    for user in definitions["users"]:
+        if user["name"] == AI_USER:
+            user["password_hash"] = password_hash(passwords[AI_USER])
+    definitions["users"].append(
+        {
+            "name": ADMIN,
+            "password_hash": password_hash(passwords[ADMIN]),
+            "hashing_algorithm": "rabbit_password_hashing_sha256",
+            "tags": ["administrator"],
+        }
+    )
+    definitions["permissions"].append(
+        {"user": ADMIN, "vhost": "/", "configure": ".*", "write": ".*", "read": ".*"}
+    )
+    return json.dumps(definitions).encode()
+
+
 @pytest.fixture(scope="module")
-def amqp_url() -> Iterator[str]:
-    password = secrets.token_hex(16)
+def amqp_urls() -> Iterator[dict[str, str]]:
+    """AMQP URL per user: the AI service's own and the administrator, the test's side."""
+    passwords = {AI_USER: secrets.token_hex(16), ADMIN: secrets.token_hex(16)}
     container = (
         DockerContainer(IMAGE)
         .with_exposed_ports(5672)
-        .with_env("RABBITMQ_DEFAULT_USER", "normetry")
-        .with_env("RABBITMQ_DEFAULT_PASS", password)
+        .with_copy_into_container(
+            completed_definitions(passwords), "/etc/rabbitmq/definitions.json"
+        )
+        .with_copy_into_container(
+            RABBITMQ / "90-normetry.conf", "/etc/rabbitmq/conf.d/90-normetry.conf"
+        )
         .waiting_for(LogMessageWaitStrategy("Server startup complete").with_startup_timeout(90))
     )
     try:
@@ -68,7 +108,9 @@ def amqp_url() -> Iterator[str]:
         pytest.skip(f"Docker is not available: {error}")
     try:
         host, port = container.get_container_host_ip(), container.get_exposed_port(5672)
-        yield f"amqp://normetry:{password}@{host}:{port}/"
+        yield {
+            user: f"amqp://{user}:{password}@{host}:{port}/" for user, password in passwords.items()
+        }
     finally:
         container.stop()
 
@@ -143,12 +185,12 @@ async def exchange(
 
 
 def test_the_service_ingests_an_upload_and_reports_it_over_the_queue(
-    urls: dict[str, str], amqp_url: str
+    urls: dict[str, str], amqp_urls: dict[str, str]
 ) -> None:
     settings = Settings(
         internal_token=TOKEN,
         database_url=urls["app_ai"],
-        rabbitmq_url=amqp_url,
+        rabbitmq_url=amqp_urls[AI_USER],
         blob_connection_string="UseDevelopmentStorage=true",
         _env_file=None,
     )
@@ -167,7 +209,7 @@ def test_the_service_ingests_an_upload_and_reports_it_over_the_queue(
         worker.embedder, worker.blobs = FakeEmbedder(), BlobStore(blobs)
         received, dead = asyncio.run(
             exchange(
-                amqp_url,
+                amqp_urls[ADMIN],
                 [("document.uploaded.v1", b"not a message"), ("document.uploaded.v1", body)],
                 results=2,
                 dead_letters=1,
@@ -195,7 +237,7 @@ class BrokenEmbedder(FakeEmbedder):
 
 
 def test_a_failing_upload_gets_five_deliveries_then_fails_and_is_dead_lettered(
-    app_ai: Engine, amqp_url: str
+    app_ai: Engine, amqp_urls: dict[str, str]
 ) -> None:
     tenant, blobs, embedder = uuid4(), FakeContainer(), BrokenEmbedder()
     worker = DocumentWorker(app_ai, embedder, BlobStore(blobs))
@@ -203,11 +245,11 @@ def test_a_failing_upload_gets_five_deliveries_then_fails_and_is_dead_lettered(
     body = envelope(tenant, message).model_dump_json().encode()
 
     async def run() -> tuple[list[Any], list[bytes]]:
-        connection = await consumer.start(amqp_url, worker, delay=lambda _: 0)
+        connection = await consumer.start(amqp_urls[AI_USER], worker, delay=lambda _: 0)
         async with connection:
             # Five Started (one per delivery, all with the same message id), then the failure.
             return await exchange(
-                amqp_url, [("document.uploaded.v1", body)], results=6, dead_letters=1
+                amqp_urls[ADMIN], [("document.uploaded.v1", body)], results=6, dead_letters=1
             )
 
     received, dead = asyncio.run(run())
@@ -220,9 +262,7 @@ def test_a_failing_upload_gets_five_deliveries_then_fails_and_is_dead_lettered(
     assert dead == [body]
 
 
-def test_the_inspection_consumer_declares_its_queues_and_reports_over_them(
-    amqp_url: str,
-) -> None:
+def test_the_inspection_consumer_reports_over_its_queues(amqp_urls: dict[str, str]) -> None:
     tenant, worker = uuid4(), FakeWorker()
     request = InspectionRequested(
         establishment_id=uuid4(),
@@ -235,33 +275,16 @@ def test_the_inspection_consumer_declares_its_queues_and_reports_over_them(
     body = envelope(tenant, request).model_dump_json().encode()
 
     async def run() -> tuple[list[Any], list[bytes]]:
-        connection = await inspections.start(amqp_url, worker, delay=lambda _: 0)
+        connection = await inspections.start(amqp_urls[AI_USER], worker, delay=lambda _: 0)
         async with connection:
-            received, dead = await exchange(
-                amqp_url,
+            return await exchange(
+                amqp_urls[ADMIN],
                 [("inspection.requested.v1", b"not a message"), ("inspection.requested.v1", body)],
                 results=3,
                 dead_letters=1,
                 result_keys=INSPECTION_KEYS,
                 dead_letter_queue_name=inspections.DEAD_LETTER_QUEUE,
             )
-            # The contract's arguments, declared again: a mismatch closes the channel with
-            # PRECONDITION_FAILED.
-            channel = await connection.channel()
-            await channel.declare_queue(
-                "ai.inspections",
-                durable=True,
-                arguments={
-                    "x-queue-type": "quorum",
-                    "x-dead-letter-exchange": "normetry.dead-letter",
-                    "x-dead-letter-routing-key": "ai.inspections",
-                    "x-delivery-limit": 4,
-                },
-            )
-            await channel.declare_queue(
-                "ai.inspections.dead-letter", durable=True, arguments={"x-queue-type": "quorum"}
-            )
-            return received, dead
 
     received, dead = asyncio.run(run())
 

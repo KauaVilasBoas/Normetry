@@ -35,7 +35,6 @@ from normetry_ai.messaging.delivery import (
     Publish,
     consume,
     handle_delivery,
-    queue_arguments,
     retry_delay,
 )
 
@@ -43,8 +42,7 @@ logger = logging.getLogger(__name__)
 
 QUEUE = "ai.inspections"
 DEAD_LETTER_QUEUE = "ai.inspections.dead-letter"
-QUEUE_ARGUMENTS = queue_arguments(QUEUE)
-# What ai.inspections takes: the queue is bound to its routing key, and anything else is
+# What ai.inspections takes: the broker binds the queue to its routing key, and anything else is
 # dead-lettered.
 CONSUMED: tuple[type[Payload], ...] = (InspectionRequested,)
 ERROR = "The inspection could not be completed. Try running it again."
@@ -155,10 +153,10 @@ def _last_failure(message: Envelope[Any], _error: Exception) -> Envelope[Any]:
 async def start(
     url: str, worker: Worker, delay: Callable[[int], float] = retry_delay
 ) -> AbstractRobustConnection:
-    """Connect, declare the topology and start consuming ai.inspections. The caller closes the
+    """Connect and start consuming ai.inspections, which the broker declares. The caller closes the
     connection."""
 
     async def handler(body: bytes, delivery_count: int, publish: Publish) -> DeliveryAction:
         return await handle(body, delivery_count, worker, publish)
 
-    return await consume(url, QUEUE, CONSUMED, handler, delay)
+    return await consume(url, QUEUE, handler, delay)
