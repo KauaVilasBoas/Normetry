@@ -10,6 +10,7 @@ from uuid import UUID, uuid4
 
 import anyio
 import pytest
+from conftest import broker_queue_arguments
 from fakes import FakeBroker
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
@@ -243,7 +244,7 @@ def test_retries_wait_longer_each_time() -> None:
 
 
 def test_the_queue_dead_letters_after_the_limit_the_consumer_counts_to() -> None:
-    assert consumer.QUEUE_ARGUMENTS == {
+    assert broker_queue_arguments(consumer.QUEUE) == {
         "x-queue-type": "quorum",
         "x-dead-letter-exchange": "normetry.dead-letter",
         "x-dead-letter-routing-key": "ai.documents",

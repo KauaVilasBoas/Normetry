@@ -5,6 +5,7 @@ head` as ai_owner. Tests connect as the real roles, never as the superuser. With
 tests that use it are skipped, except in CI (where `CI` is set), where they fail instead.
 """
 
+import json
 import os
 import secrets
 import subprocess
@@ -12,6 +13,7 @@ import sys
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
+from typing import Any
 
 import pytest
 from docker.errors import DockerException
@@ -23,6 +25,8 @@ from normetry_ai.settings import Settings
 
 AI_DIR = Path(__file__).resolve().parents[1]
 BOOTSTRAP = AI_DIR.parents[1] / "deploy" / "postgres" / "init" / "01-roles-and-schemas.sh"
+# The broker definitions (topology, users, permissions) and the configuration that loads them.
+RABBITMQ = AI_DIR.parents[1] / "deploy" / "rabbitmq"
 IMAGE = "pgvector/pgvector:0.8.7-pg17"
 ROLES = ("core_owner", "ai_owner", "app_core", "core_dispatcher", "app_ai", "corpus_ingestor")
 TOKEN = "x" * 32
@@ -64,6 +68,18 @@ def urls() -> Iterator[dict[str, str]]:
         yield urls
     finally:
         container.stop()
+
+
+def broker_definitions() -> dict[str, Any]:
+    """deploy/rabbitmq/definitions.json, as the AppHost hands it to the broker before it adds the
+    passwords."""
+    definitions: dict[str, Any] = json.loads((RABBITMQ / "definitions.json").read_text())
+    return definitions
+
+
+def broker_queue_arguments(queue: str) -> dict[str, Any]:
+    """The arguments the broker definitions declare `queue` with."""
+    return next(q["arguments"] for q in broker_definitions()["queues"] if q["name"] == queue)
 
 
 @contextmanager

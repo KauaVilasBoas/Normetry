@@ -36,7 +36,6 @@ from normetry_ai.messaging.delivery import (
     Publish,
     consume,
     handle_delivery,
-    queue_arguments,
     retry_delay,
 )
 
@@ -44,8 +43,7 @@ logger = logging.getLogger(__name__)
 
 QUEUE = "ai.documents"
 DEAD_LETTER_QUEUE = "ai.documents.dead-letter"
-QUEUE_ARGUMENTS = queue_arguments(QUEUE)
-# What ai.documents takes: the queue is bound to their routing keys, and anything else is
+# What ai.documents takes: the broker binds the queue to their routing keys, and anything else is
 # dead-lettered.
 CONSUMED: tuple[type[Payload], ...] = (DocumentUploaded, DocumentDeleted)
 INDEXING_ERROR = "The document could not be indexed. Try uploading it again."
@@ -150,10 +148,10 @@ def _last_failure(message: Envelope[Any], error: Exception) -> Envelope[Any] | N
 async def start(
     url: str, worker: DocumentWorker, delay: Callable[[int], float] = retry_delay
 ) -> AbstractRobustConnection:
-    """Connect, declare the topology and start consuming ai.documents. The caller closes the
+    """Connect and start consuming ai.documents, which the broker declares. The caller closes the
     connection."""
 
     async def handler(body: bytes, delivery_count: int, publish: Publish) -> DeliveryAction:
         return await handle(body, delivery_count, worker, publish)
 
-    return await consume(url, QUEUE, CONSUMED, handler, delay)
+    return await consume(url, QUEUE, handler, delay)

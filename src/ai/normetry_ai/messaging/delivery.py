@@ -1,8 +1,10 @@
 """What every consumed queue shares: the topology, the delivery template, retries and publishing.
 
 Topology, AMQP properties, headers and retries are the contract's
-(src/shared/contracts/messages/README.md). `consume` opens a connection of its own, declares the
-topology and consumes one message at a time (prefetch 1). `handle_delivery` is the template each
+(src/shared/contracts/messages/README.md). The broker declares the topology
+(deploy/rabbitmq/definitions.json) and the service's broker user may not declare anything: `consume`
+opens a connection of its own, finds its queue and the events exchange, and consumes one message at
+a time (prefetch 1). `handle_delivery` is the template each
 queue's `handle` goes through: the contract check, span attributes, the outage wait, the retries,
 the last failure and the dead-letter. Each queue brings only its own work: the document consumer
 (`consumer.py`) and the inspection consumer (`inspections.py`).
@@ -10,7 +12,7 @@ the last failure and the dead-letter. Each queue brings only its own work: the d
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable, Iterable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from enum import StrEnum
 from typing import Any
 from uuid import NAMESPACE_URL, uuid5
@@ -26,7 +28,6 @@ logger = logging.getLogger(__name__)
 tracer = trace.get_tracer(__name__)
 
 EXCHANGE = "normetry.events"
-DEAD_LETTER_EXCHANGE = "normetry.dead-letter"
 # Five deliveries in all: RabbitMQ dead-letters a message whose x-delivery-count passes this.
 DELIVERY_LIMIT = 4
 # Result events get an id derived from the version, so the core's inbox drops a re-published one.
@@ -49,17 +50,6 @@ class DeliveryAction(StrEnum):
 Publish = Callable[[Envelope[Any]], Awaitable[None]]
 # A queue's `handle`: (body, delivery count, publish) -> what the delivery gets.
 Handler = Callable[[bytes, int, Publish], Awaitable[DeliveryAction]]
-
-
-def queue_arguments(queue: str) -> dict[str, Any]:
-    """The arguments of a consumed queue (the contract's topology table): quorum, dead-lettered
-    to `normetry.dead-letter` with its own name after DELIVERY_LIMIT redeliveries."""
-    return {
-        "x-queue-type": "quorum",
-        "x-dead-letter-exchange": DEAD_LETTER_EXCHANGE,
-        "x-dead-letter-routing-key": queue,
-        "x-delivery-limit": DELIVERY_LIMIT,
-    }
 
 
 async def handle_delivery(
@@ -178,33 +168,21 @@ def _delivery_count(headers: Mapping[str, Any]) -> int:
 async def consume(
     url: str,
     queue_name: str,
-    consumed: Iterable[type[Payload]],
     handler: Handler,
     delay: Callable[[int], float] = retry_delay,
 ) -> AbstractRobustConnection:
-    """Open a connection of its own, declare both exchanges, `queue_name` (bound to the routing
-    keys of `consumed`) and its dead-letter queue, and consume it one message at a time. The
-    caller closes the connection."""
-    dead_letter_name = f"{queue_name}.dead-letter"
+    """Open a connection of its own, find `queue_name` and the events exchange, which the broker
+    declares with their bindings and dead-letter queue, and consume the queue one message at a
+    time. The caller closes the connection."""
     connection = await aio_pika.connect_robust(url)
     try:
         # Publisher confirms, and a mandatory publish the broker cannot route raises: a result
         # event never counts as sent before the core's queue holds it.
         channel = await connection.channel(publisher_confirms=True, on_return_raises=True)
         await channel.set_qos(prefetch_count=1)
-        events = await channel.declare_exchange(EXCHANGE, aio_pika.ExchangeType.TOPIC, durable=True)
-        dead_letters = await channel.declare_exchange(
-            DEAD_LETTER_EXCHANGE, aio_pika.ExchangeType.DIRECT, durable=True
-        )
-        queue = await channel.declare_queue(
-            queue_name, durable=True, arguments=queue_arguments(queue_name)
-        )
-        for payload_type in consumed:
-            await queue.bind(events, payload_type.ROUTING_KEY)
-        dead_letter_queue = await channel.declare_queue(
-            dead_letter_name, durable=True, arguments={"x-queue-type": "quorum"}
-        )
-        await dead_letter_queue.bind(dead_letters, queue_name)
+        # Passive: a missing exchange or queue fails here with NOT_FOUND.
+        events = await channel.get_exchange(EXCHANGE)
+        queue = await channel.get_queue(queue_name)
 
         async def publish(message: Envelope[Any]) -> None:
             headers: dict[str, Any] = {}

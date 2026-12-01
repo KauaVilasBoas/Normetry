@@ -17,6 +17,7 @@ from uuid import UUID, uuid4
 
 import anyio
 import pytest
+from conftest import broker_queue_arguments
 from fakes import EchoJudge, FakeBroker, FakeContainer, FakeEmbedder, FakeReranker
 from sqlalchemy import Engine
 from test_contracts import errors, schema_name
@@ -175,7 +176,7 @@ def test_a_result_that_cannot_be_published_is_retried() -> None:
 
 
 def test_the_queue_dead_letters_after_the_limit_the_consumer_counts_to() -> None:
-    assert inspections.QUEUE_ARGUMENTS == {
+    assert broker_queue_arguments(inspections.QUEUE) == {
         "x-queue-type": "quorum",
         "x-dead-letter-exchange": "normetry.dead-letter",
         "x-dead-letter-routing-key": "ai.inspections",
