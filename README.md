@@ -42,6 +42,7 @@
 <p align="center">
   <a href="#what-is-this">Why</a> &nbsp;·&nbsp;
   <a href="#capabilities">Capabilities</a> &nbsp;·&nbsp;
+  <a href="#screenshots">Screenshots</a> &nbsp;·&nbsp;
   <a href="#architecture-at-a-glance">Architecture</a> &nbsp;·&nbsp;
   <a href="#engineering-decisions">Decisions</a> &nbsp;·&nbsp;
   <a href="#evals">Evals</a> &nbsp;·&nbsp;
@@ -97,16 +98,19 @@ The data model already supports other establishment types such as pharmacies and
 
 The web app has five screens: Overview (compliance from the latest inspection, results by theme, open actions, expiring documents), Ask the Regulation, Documents (upload, versions, live status, expiry dates), Simulated Inspection and Settings › Profiles.
 
-<!-- TODO(fill later): screenshots / GIF of the three capabilities
-## Screenshots
+### Screenshots
 
-![Ask the regulation](docs/screenshots/chat.png)
+<p align="center">
+  <img src="docs/screenshots/ask.gif" alt="Ask the Regulation: a question about how long cooked rice can stay out of temperature control. The claims stream in one at a time with their citations to FDA Food Code 3-501.19 and to the bakery's own Food Safety Plan, and the source panel opens on the quoted passage" width="880">
+</p>
 
-| Simulated inspection | Change monitor |
+| Overview | Simulated inspection |
 |---|---|
-| ![Inspection](docs/screenshots/inspection.png) | ![Monitor](docs/screenshots/monitor.png) |
+| ![Overview of Bakery Austin: 70% compliance, open actions, findings to review and results by theme](docs/screenshots/overview.png) | ![The 47 findings of an inspection, sorted by severity, with their verdicts and review state](docs/screenshots/inspection.png) |
+| **One finding** | **Documents** |
+| ![A non-compliant finding with its rationale, the FDA Food Code passages it quotes and the cooling log it cites as evidence, with Accept, Edit and Reject](docs/screenshots/inspection-finding.png) | ![Bakery Austin's ten indexed documents: SOPs, logs, reports and a permit with its expiry date](docs/screenshots/documents.png) |
 
-<sub>Captured from the public demo with fictional establishments and no real customer data.</sub>
+<sub>Captured from the local demo: synthetic establishments and documents (<a href="evals/establishments/">evals/establishments</a>), no real customer data.</sub>
 
 <!-- TODO(fill later): live demo link + demo video (in English)
 **Live demo:** https://...  ·  **Demo video:** https://...
