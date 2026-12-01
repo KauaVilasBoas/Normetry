@@ -6,8 +6,10 @@ using Xunit;
 namespace Normetry.IntegrationTests.Messaging;
 
 /// <summary>
-/// One RabbitMQ broker for the tests that need one, the version the AppHost runs. Without Docker
-/// the tests are skipped, except in CI, where they fail.
+/// One RabbitMQ broker for the tests that need one, the version the AppHost runs, with both
+/// exchanges declared as the broker's definitions would; each test declares the queues it needs.
+/// The tests connect as the administrator; <c>BrokerPermissionsTests</c> loads the real
+/// definitions and users. Without Docker the tests are skipped, except in CI, where they fail.
 /// </summary>
 public sealed class RabbitMqFixture : IAsyncLifetime
 {
@@ -22,6 +24,14 @@ public sealed class RabbitMqFixture : IAsyncLifetime
         {
             container = new RabbitMqBuilder("rabbitmq:4.3-alpine").Build();
             await container.StartAsync(TestContext.Current.CancellationToken);
+            await using var connection = await ConnectAsync();
+            await using var channel = await connection.CreateChannelAsync(
+                cancellationToken: TestContext.Current.CancellationToken
+            );
+            await TestTopology.DeclareExchangesAsync(
+                channel,
+                TestContext.Current.CancellationToken
+            );
         }
         catch (DockerUnavailableException error)
             when (Environment.GetEnvironmentVariable("CI") is null)

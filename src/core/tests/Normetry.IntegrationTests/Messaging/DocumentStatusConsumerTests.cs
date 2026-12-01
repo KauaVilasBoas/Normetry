@@ -14,8 +14,9 @@ using Xunit;
 namespace Normetry.IntegrationTests.Messaging;
 
 /// <summary>
-/// The status consumer against a real broker: it declares core.document-status, applies what the
-/// AI service publishes there and dead-letters a body off the contract at once.
+/// The status consumer against a real broker: it consumes core.document-status (declared by the
+/// test, as the broker's definitions would), applies what the AI service publishes there and
+/// dead-letters a body off the contract at once.
 /// </summary>
 [Collection(DatabaseCollection.Name)]
 public sealed class DocumentStatusConsumerTests : IClassFixture<RabbitMqFixture>
@@ -46,8 +47,7 @@ public sealed class DocumentStatusConsumerTests : IClassFixture<RabbitMqFixture>
         var consumer = ActivatorUtilities.CreateInstance<DocumentStatusConsumer>(api.Services);
         await using var connection = await broker.ConnectAsync();
         await using var channel = await connection.CreateChannelAsync(cancellationToken: Ct);
-        // Declared by the consumer too; the arguments must match, or the broker refuses one of them.
-        await Topology.DeclareDocumentStatusQueueAsync(channel, Ct);
+        await TestTopology.DeclareDocumentStatusQueueAsync(channel, Ct);
         await consumer.StartAsync(Ct);
         try
         {
@@ -74,7 +74,11 @@ public sealed class DocumentStatusConsumerTests : IClassFixture<RabbitMqFixture>
             );
             Assert.True(
                 await EventuallyAsync(async () =>
-                    await channel.BasicGetAsync(Topology.DocumentStatusDeadLetterQueue, true, Ct)
+                    await channel.BasicGetAsync(
+                        TestTopology.DocumentStatusDeadLetterQueue,
+                        true,
+                        Ct
+                    )
                         is { } dead
                     && Encoding.UTF8.GetString(dead.Body.Span) == "not json"
                 )
@@ -99,7 +103,7 @@ public sealed class DocumentStatusConsumerTests : IClassFixture<RabbitMqFixture>
         var consumer = ActivatorUtilities.CreateInstance<DocumentStatusConsumer>(api.Services);
         await using var connection = await broker.ConnectAsync();
         await using var channel = await connection.CreateChannelAsync(cancellationToken: Ct);
-        await Topology.DeclareDocumentStatusQueueAsync(channel, Ct);
+        await TestTopology.DeclareDocumentStatusQueueAsync(channel, Ct);
         await consumer.StartAsync(Ct);
         try
         {
@@ -140,9 +144,9 @@ public sealed class DocumentStatusConsumerTests : IClassFixture<RabbitMqFixture>
         await using var connection = await broker.ConnectAsync();
         await using var channel = await connection.CreateChannelAsync(cancellationToken: Ct);
         // Twice: a declaration with other arguments than the first closes the channel.
-        await Topology.DeclareInspectionStatusQueueAsync(channel, Ct);
-        await Topology.DeclareInspectionStatusQueueAsync(channel, Ct);
-        foreach (var key in Topology.InspectionStatusRoutingKeys)
+        await TestTopology.DeclareInspectionStatusQueueAsync(channel, Ct);
+        await TestTopology.DeclareInspectionStatusQueueAsync(channel, Ct);
+        foreach (var key in TestTopology.InspectionStatusRoutingKeys)
         {
             await PublishAsync(channel, key, "{}"u8.ToArray());
         }
@@ -160,16 +164,16 @@ public sealed class DocumentStatusConsumerTests : IClassFixture<RabbitMqFixture>
                     keys.Add(got.RoutingKey);
                     last = got.DeliveryTag;
                 }
-                return keys.Count == Topology.InspectionStatusRoutingKeys.Length;
+                return keys.Count == TestTopology.InspectionStatusRoutingKeys.Length;
             })
         );
-        Assert.Equal(Topology.InspectionStatusRoutingKeys.Order(), keys.Order());
+        Assert.Equal(TestTopology.InspectionStatusRoutingKeys.Order(), keys.Order());
 
         // Rejected without requeue: it goes to the queue's own dead-letter queue.
         await channel.BasicRejectAsync(last, false, Ct);
         Assert.True(
             await EventuallyAsync(async () =>
-                await channel.BasicGetAsync(Topology.InspectionStatusDeadLetterQueue, true, Ct)
+                await channel.BasicGetAsync(TestTopology.InspectionStatusDeadLetterQueue, true, Ct)
                     is not null
             )
         );
@@ -190,7 +194,7 @@ public sealed class DocumentStatusConsumerTests : IClassFixture<RabbitMqFixture>
         var consumer = ActivatorUtilities.CreateInstance<InspectionStatusConsumer>(api.Services);
         await using var connection = await broker.ConnectAsync();
         await using var channel = await connection.CreateChannelAsync(cancellationToken: Ct);
-        await Topology.DeclareInspectionStatusQueueAsync(channel, Ct);
+        await TestTopology.DeclareInspectionStatusQueueAsync(channel, Ct);
         await consumer.StartAsync(Ct);
         try
         {
@@ -218,7 +222,11 @@ public sealed class DocumentStatusConsumerTests : IClassFixture<RabbitMqFixture>
             );
             Assert.True(
                 await EventuallyAsync(async () =>
-                    await channel.BasicGetAsync(Topology.InspectionStatusDeadLetterQueue, true, Ct)
+                    await channel.BasicGetAsync(
+                        TestTopology.InspectionStatusDeadLetterQueue,
+                        true,
+                        Ct
+                    )
                         is { } dead
                     && Encoding.UTF8.GetString(dead.Body.Span) == "not json"
                 )
@@ -230,10 +238,13 @@ public sealed class DocumentStatusConsumerTests : IClassFixture<RabbitMqFixture>
         }
     }
 
-    /// <summary>Whether a consumer is on the status queue (declared again if it was deleted).</summary>
+    /// <summary>
+    /// Whether a consumer is on the status queue (declared again if it was deleted, as an operator
+    /// restarting the broker would: the consumer cannot declare it).
+    /// </summary>
     private static async Task<bool> ConsumedAsync(IChannel channel)
     {
-        await Topology.DeclareDocumentStatusQueueAsync(channel, Ct);
+        await TestTopology.DeclareDocumentStatusQueueAsync(channel, Ct);
         var queue = await channel.QueueDeclarePassiveAsync(Topology.DocumentStatusQueue, Ct);
         return queue.ConsumerCount == 1;
     }
