@@ -1,6 +1,6 @@
 ---
 name: adr
-description: Writes or updates an Architecture Decision Record in docs/adr/ using Normetry's format, and keeps the README "Engineering decisions" table in sync. Use when a significant technical decision is made, reversed or superseded, or when asked to document a decision.
+description: Writes or updates an Architecture Decision Record in docs/adr/ using Normetry's format, and keeps the README "Engineering decisions" section in step. Use when a significant technical decision is made, reversed or superseded, or when asked to document a decision.
 ---
 
 # Architecture Decision Record
@@ -11,7 +11,7 @@ A decision deserves an ADR when reversing it later would be costly, or when an i
 
 ## File
 
-`docs/adr/NNN-kebab-case-title.md`, where `NNN` is the next free 3-digit number. ADRs 001–008 are already summarized in the README "Engineering decisions" table: when writing one of them, reuse its number and expand its row.
+`docs/adr/NNN-kebab-case-title.md`, where `NNN` is the next free 3-digit number in `docs/adr/`.
 
 ```markdown
 # NNN. Title in imperative form
@@ -40,5 +40,5 @@ What gets easier, what gets harder, the trade-off accepted, and when we would re
 
 - English, and short: aim for one screen.
 - Never rewrite the decision of an accepted ADR. Supersede it with a new ADR and update the old one's status line.
-- After writing, update the README table: link the ADR number to its file and keep Decision / Why / Trade-off consistent.
+- The README "Engineering decisions" table lists only the four decisions that shape the system (001, 002, 003, 007). When an ADR supersedes one of them, update its row (link, Decision / Why / Trade-off). For any other new ADR, add it to the list of other records in the sentence above the table and update their count.
 - Numbers (benchmarks, eval results) come from a real run, with a link to the report.
