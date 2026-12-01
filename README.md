@@ -12,11 +12,13 @@
 </p>
 
 <p align="center">
-  <img src="https://img.shields.io/badge/status-phase_2_·_simulated_inspection-F2C744?labelColor=0B1220" alt="Status: phase 2"/>
+  <img src="https://img.shields.io/badge/status-phases_0–2_done_·_phase_3_next-F2C744?labelColor=0B1220" alt="Status: phases 0 to 2 done, phase 3 next"/>
   <a href="https://github.com/KauaVilasBoas/Normetry/actions/workflows/ci.yml">
     <img src="https://github.com/KauaVilasBoas/Normetry/actions/workflows/ci.yml/badge.svg?branch=main" alt="CI"/>
   </a>
-  <!-- TODO(fill later): latest release badge after v0.1.0 ships -->
+  <a href="https://github.com/KauaVilasBoas/Normetry/releases/latest">
+    <img src="https://img.shields.io/github/v/release/KauaVilasBoas/Normetry?label=release&labelColor=0B1220&color=0DC6CE" alt="Latest release"/>
+  </a>
   <!-- TODO(fill later): evals badge (retrieval recall@k / citation precision) once the eval suite runs in CI -->
   <img src="https://img.shields.io/badge/.NET-10-512BD4?logo=dotnet&logoColor=white&labelColor=0B1220" alt=".NET 10"/>
   <img src="https://img.shields.io/badge/Python-3.12+-3776AB?logo=python&logoColor=white&labelColor=0B1220" alt="Python 3.12+"/>
@@ -105,7 +107,6 @@ The web app has five screens: Overview (compliance from the latest inspection, r
 | ![Inspection](docs/screenshots/inspection.png) | ![Monitor](docs/screenshots/monitor.png) |
 
 <sub>Captured from the public demo with fictional establishments and no real customer data.</sub>
--->
 
 <!-- TODO(fill later): live demo link + demo video (in English)
 **Live demo:** https://...  ·  **Demo video:** https://...
@@ -529,8 +530,10 @@ Planned for the phase 3 deploy: `deploy/docker-compose.yml` and `deploy/terrafor
 |---|---|---|
 | 0 · Foundation | Monorepo, Aspire, auth, tenants and establishments, PostgreSQL with RLS and isolation tests, CI | Done |
 | 1 · Regulation RAG | Ingestion of the 3 regulations, hybrid search with re-ranker, cited chat with conversations and daily quotas, retrieval eval in CI, generation eval on demand | Done |
-| 2 · Simulated inspection | Permissions by profile, async upload and ingestion with versions and expiry dates, synthetic establishments, the LangGraph inspection agent, human review and action plan, chat over the establishment's documents, rate limiting, sandboxed parsing, Overview screen | Done; the first paid eval runs are pending ([#106](https://github.com/KauaVilasBoas/Normetry/issues/106), [#109](https://github.com/KauaVilasBoas/Normetry/issues/109), [#100](https://github.com/KauaVilasBoas/Normetry/issues/100)) |
-| 3 · Polish | Change monitor, MCP server, Langfuse, chat model comparison, re-ranker latency, Azure deploy, demo video | Next |
+| 2 · Simulated inspection | Permissions by profile, async upload and ingestion with versions and expiry dates, synthetic establishments, the LangGraph inspection agent, human review and action plan, chat over the establishment's documents, rate limiting, sandboxed parsing, Overview screen | Done ([v0.6.0](https://github.com/KauaVilasBoas/Normetry/releases/tag/v0.6.0)); the eval harnesses are built and their first paid runs are pending ([#106](https://github.com/KauaVilasBoas/Normetry/issues/106), [#109](https://github.com/KauaVilasBoas/Normetry/issues/109), [#100](https://github.com/KauaVilasBoas/Normetry/issues/100)) |
+| 3 · Polish | Change monitor, MCP server, Langfuse, chat model comparison, re-ranker latency, Azure deploy, demo video | Next ([milestone](https://github.com/KauaVilasBoas/Normetry/milestone/4)) |
+
+Between phases 2 and 3, a cleanup pass ([#155](https://github.com/KauaVilasBoas/Normetry/issues/155) to [#166](https://github.com/KauaVilasBoas/Normetry/issues/166)) split the API setup, the AppHost, the handlers, the AI service's retrieval and ingestion, and the web screens into named steps and shared helpers. The web app also moves keyboard focus to the new heading whenever an error, a refusal or a missing record replaces the screen.
 
 Phase 3 also adds an MCP server: the .NET core exposes read-only tools (establishments, expiring documents, latest findings) through the official C# MCP SDK, so Claude Desktop can connect straight to the product. A second retrieval adapter, Azure AI Search behind the same interface, will be compared against pgvector by the evals.
 
