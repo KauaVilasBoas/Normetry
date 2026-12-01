@@ -6,123 +6,16 @@ using RabbitMQ.Client;
 
 namespace Normetry.Infrastructure.Messaging;
 
-/// <summary>Names and arguments of <c>src/shared/contracts/messages/README.md</c>, "Topology".</summary>
+/// <summary>
+/// The names of <c>src/shared/contracts/messages/README.md</c>, "Topology", that the core uses. The
+/// broker declares the topology (<c>deploy/rabbitmq/definitions.json</c>); the core's broker user
+/// may not declare anything.
+/// </summary>
 internal static class Topology
 {
     public const string Events = "normetry.events";
-    public const string DeadLetter = "normetry.dead-letter";
     public const string DocumentStatusQueue = "core.document-status";
-    public const string DocumentStatusDeadLetterQueue = "core.document-status.dead-letter";
     public const string InspectionStatusQueue = "core.inspection-status";
-    public const string InspectionStatusDeadLetterQueue = "core.inspection-status.dead-letter";
-
-    /// <summary>A message gets five deliveries, then goes to the dead-letter queue.</summary>
-    public const int DeliveryLimit = 4;
-
-    public static readonly string[] DocumentStatusRoutingKeys =
-    [
-        Application.Documents.DocumentIngestionStarted.RoutingKey,
-        Application.Documents.DocumentIndexed.RoutingKey,
-        Application.Documents.DocumentIngestionFailed.RoutingKey,
-    ];
-
-    public static readonly string[] InspectionStatusRoutingKeys =
-    [
-        Application.Inspections.InspectionStarted.RoutingKey,
-        Application.Inspections.InspectionProgressed.RoutingKey,
-        Application.Inspections.InspectionCompleted.RoutingKey,
-        Application.Inspections.InspectionFailed.RoutingKey,
-    ];
-
-    /// <summary>Both exchanges. Idempotent, as long as the arguments match the contract.</summary>
-    public static async Task DeclareExchangesAsync(
-        IChannel channel,
-        CancellationToken cancellationToken
-    )
-    {
-        await channel.ExchangeDeclareAsync(
-            Events,
-            ExchangeType.Topic,
-            durable: true,
-            cancellationToken: cancellationToken
-        );
-        await channel.ExchangeDeclareAsync(
-            DeadLetter,
-            ExchangeType.Direct,
-            durable: true,
-            cancellationToken: cancellationToken
-        );
-    }
-
-    /// <summary>The document status queue, its dead-letter queue and their bindings.</summary>
-    public static Task DeclareDocumentStatusQueueAsync(
-        IChannel channel,
-        CancellationToken cancellationToken
-    ) =>
-        DeclareConsumedQueueAsync(
-            channel,
-            DocumentStatusQueue,
-            DocumentStatusDeadLetterQueue,
-            DocumentStatusRoutingKeys,
-            cancellationToken
-        );
-
-    /// <summary>The inspection status queue, its dead-letter queue and their bindings.</summary>
-    public static Task DeclareInspectionStatusQueueAsync(
-        IChannel channel,
-        CancellationToken cancellationToken
-    ) =>
-        DeclareConsumedQueueAsync(
-            channel,
-            InspectionStatusQueue,
-            InspectionStatusDeadLetterQueue,
-            InspectionStatusRoutingKeys,
-            cancellationToken
-        );
-
-    /// <summary>A queue the core consumes, its dead-letter queue and their bindings.</summary>
-    private static async Task DeclareConsumedQueueAsync(
-        IChannel channel,
-        string queue,
-        string deadLetterQueue,
-        string[] routingKeys,
-        CancellationToken cancellationToken
-    )
-    {
-        await DeclareExchangesAsync(channel, cancellationToken);
-        await channel.QueueDeclareAsync(
-            queue,
-            durable: true,
-            exclusive: false,
-            autoDelete: false,
-            arguments: new Dictionary<string, object?>
-            {
-                ["x-queue-type"] = "quorum",
-                ["x-dead-letter-exchange"] = DeadLetter,
-                ["x-dead-letter-routing-key"] = queue,
-                ["x-delivery-limit"] = DeliveryLimit,
-            },
-            cancellationToken: cancellationToken
-        );
-        foreach (var key in routingKeys)
-        {
-            await channel.QueueBindAsync(queue, Events, key, cancellationToken: cancellationToken);
-        }
-        await channel.QueueDeclareAsync(
-            deadLetterQueue,
-            durable: true,
-            exclusive: false,
-            autoDelete: false,
-            arguments: new Dictionary<string, object?> { ["x-queue-type"] = "quorum" },
-            cancellationToken: cancellationToken
-        );
-        await channel.QueueBindAsync(
-            deadLetterQueue,
-            DeadLetter,
-            queue,
-            cancellationToken: cancellationToken
-        );
-    }
 }
 
 /// <summary>The AMQP headers the core writes or reads.</summary>
@@ -267,7 +160,6 @@ internal sealed class RabbitMqPublisher(RabbitMqConnection broker) : IAsyncDispo
             ),
             cancellationToken
         );
-        await Topology.DeclareExchangesAsync(opened, cancellationToken);
         return channel = opened;
     }
 

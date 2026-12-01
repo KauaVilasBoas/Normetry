@@ -22,9 +22,6 @@ internal sealed class DocumentStatusConsumer(
 {
     protected override string Queue => Topology.DocumentStatusQueue;
 
-    protected override Task DeclareAsync(IChannel channel, CancellationToken cancellationToken) =>
-        Topology.DeclareDocumentStatusQueueAsync(channel, cancellationToken);
-
     protected override Task<ConsumeOutcome> HandleAsync(
         ReadOnlyMemory<byte> body,
         CancellationToken cancellationToken
@@ -43,9 +40,6 @@ internal sealed class InspectionStatusConsumer(
 {
     protected override string Queue => Topology.InspectionStatusQueue;
 
-    protected override Task DeclareAsync(IChannel channel, CancellationToken cancellationToken) =>
-        Topology.DeclareInspectionStatusQueueAsync(channel, cancellationToken);
-
     protected override Task<ConsumeOutcome> HandleAsync(
         ReadOnlyMemory<byte> body,
         CancellationToken cancellationToken
@@ -53,15 +47,15 @@ internal sealed class InspectionStatusConsumer(
 }
 
 /// <summary>
-/// Consumes one of the core's status queues (declared here with its dead-letter queue, as the
-/// contract says), one message at a time. An error is retried after 2, 10, 30, then 60 seconds by
-/// a reject with requeue, which the broker counts; with <c>x-delivery-limit: 4</c> the fifth
+/// Consumes one of the core's status queues (declared by the broker with its dead-letter queue, as
+/// the contract says), one message at a time. An error is retried after 2, 10, 30, then 60 seconds
+/// by a reject with requeue, which the broker counts; with <c>x-delivery-limit: 4</c> the fifth
 /// delivery that fails goes to the queue's <c>.dead-letter</c>. A body off the contract is
 /// dead-lettered at once. When the broker cancels the consumer (its queue was deleted) or closes
-/// the channel, the channel and the consumer are created again. While the database does not
-/// answer, a failed message is held (unacknowledged, so it spends none of its deliveries) and
-/// handled again every 10 seconds; RabbitMQ's consumer timeout (30 minutes by default) bounds one
-/// hold.
+/// the channel, the channel and the consumer are created again, every 5 seconds until the queue is
+/// back. While the database does not answer, a failed message is held (unacknowledged, so it
+/// spends none of its deliveries) and handled again every 10 seconds; RabbitMQ's consumer timeout
+/// (30 minutes by default) bounds one hold.
 /// </summary>
 internal abstract class StatusConsumer(
     RabbitMqConnection broker,
@@ -75,9 +69,6 @@ internal abstract class StatusConsumer(
     private readonly string connectionString = CoreDatabase.GetConnectionString(configuration);
 
     protected abstract string Queue { get; }
-
-    /// <summary>Declares the queue, its dead-letter queue and their bindings.</summary>
-    protected abstract Task DeclareAsync(IChannel channel, CancellationToken cancellationToken);
 
     protected abstract Task<ConsumeOutcome> HandleAsync(
         ReadOnlyMemory<byte> body,
@@ -110,7 +101,6 @@ internal abstract class StatusConsumer(
         await using var channel = await connection.CreateChannelAsync(
             cancellationToken: stoppingToken
         );
-        await DeclareAsync(channel, stoppingToken);
         await channel.BasicQosAsync(
             prefetchSize: 0,
             prefetchCount: 1,

@@ -233,7 +233,7 @@ public sealed class OutboxDispatcherTests : IClassFixture<RabbitMqFixture>
     )
     {
         var queue = $"test.inspections.{Guid.NewGuid()}";
-        await Topology.DeclareExchangesAsync(channel, Ct);
+        await TestTopology.DeclareExchangesAsync(channel, Ct);
         await channel.QueueDeclareAsync(
             queue,
             durable: true,
@@ -242,7 +242,7 @@ public sealed class OutboxDispatcherTests : IClassFixture<RabbitMqFixture>
             arguments: new Dictionary<string, object?>
             {
                 ["x-queue-type"] = "quorum",
-                ["x-dead-letter-exchange"] = Topology.DeadLetter,
+                ["x-dead-letter-exchange"] = TestTopology.DeadLetter,
                 ["x-dead-letter-routing-key"] = queue,
                 ["x-delivery-limit"] = 4,
             },
@@ -265,7 +265,7 @@ public sealed class OutboxDispatcherTests : IClassFixture<RabbitMqFixture>
         );
         await channel.QueueBindAsync(
             deadLetters,
-            Topology.DeadLetter,
+            TestTopology.DeadLetter,
             queue,
             cancellationToken: Ct
         );
