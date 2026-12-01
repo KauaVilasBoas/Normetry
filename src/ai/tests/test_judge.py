@@ -20,7 +20,12 @@ from sqlalchemy import Engine, text
 
 from normetry_ai.db import tenant_transaction
 from normetry_ai.inspection.checklist import ChecklistItem
-from normetry_ai.inspection.guard import UNVERIFIED_RATIONALE, JudgedFinding
+from normetry_ai.inspection.guard import (
+    ACTION_LIMIT,
+    RATIONALE_LIMIT,
+    UNVERIFIED_RATIONALE,
+    JudgedFinding,
+)
 from normetry_ai.inspection.judge import evidence_query, judge_item, regulation_chunks
 from normetry_ai.inspection.prompt import system_prompt, user_message
 from normetry_ai.llm.claude import JUDGE_SCHEMA, ClaudeJudgeModel, ModelUnavailable
@@ -276,6 +281,48 @@ def test_every_verdict_but_compliant_has_an_action(
     judged, _ = run(FakeJudge(reply(verdict, action=action)))
 
     assert judged is not None and judged.action == expected
+
+
+# D2 and D3 of the prompt, after LOG: excerpts the reply mentions without quoting them.
+COOLING_LOG = document_chunk("Chicken stock, 16 October: 84°F at 2 hours.", title="Cooling Log")
+UNTITLED = document_chunk("Reheat to 165°F when above 70°F at the 2-hour check.", title=None)
+
+
+@pytest.mark.parametrize(
+    ("written", "shown"),
+    [
+        ("R1 sets the limit.", "FDA Food Code 3-501.16 sets the limit."),
+        ("D1 shows 4°C.", "Walk-in cooler log shows 4°C."),
+        (
+            "R1 sets it; D1 meets it, D2 does not (D3).",
+            "FDA Food Code 3-501.16 sets it; Walk-in cooler log meets it, Cooling Log does not "
+            "(Untitled document).",
+        ),
+        ("R2 and D9 were never in the prompt.", "R2 and D9 were never in the prompt."),
+        ("R10, DR1, R1x and r1 stay.", "R10, DR1, R1x and r1 stay."),
+    ],
+    ids=["regulation", "document", "several", "not-in-the-prompt", "inside-a-word"],
+)
+def test_excerpt_ids_in_the_rationale_and_action_become_their_names(
+    written: str, shown: str
+) -> None:
+    raw = reply("non_compliant", rationale=written, action=f"Fix it. {written}")
+
+    judged, _ = run(FakeJudge(raw), evidence_chunks=[LOG, COOLING_LOG, UNTITLED])
+
+    assert judged is not None
+    assert (judged.rationale, judged.action) == (shown, f"Fix it. {shown}")
+
+
+def test_named_excerpts_still_fit_the_length_bounds() -> None:
+    # 3,000 characters as written, over 4,000 once each R1 is named.
+    raw = reply("non_compliant", rationale="R1 " * 1000, action="R1 " * 1000)
+
+    judged, _ = run(FakeJudge(raw))
+
+    assert judged is not None and judged.action is not None
+    assert len(judged.rationale) == RATIONALE_LIMIT and len(judged.action) == ACTION_LIMIT
+    assert judged.rationale.startswith("FDA Food Code 3-501.16 FDA Food Code 3-501.16 ")
 
 
 @pytest.mark.parametrize(

@@ -11,6 +11,8 @@ in the prompt), one quote at a time:
   text and the confidence is low.
 - insufficient_evidence keeps no document quote.
 - compliant has no action; any other verdict has one, the fixed template when the model gave none.
+- The excerpt ids in the rationale and the action (R1, D4) become the excerpts' names, which the
+  reviewer sees next to the quotes (answers/guard.py `name_excerpts`), before the length bound.
 
 Item id, theme, title and severity come from the checklist item, never from the model.
 """
@@ -18,7 +20,7 @@ Item id, theme, title and severity come from the checklist item, never from the 
 from collections.abc import Mapping
 from dataclasses import dataclass
 
-from normetry_ai.answers.guard import Citation, verify_quote
+from normetry_ai.answers.guard import Citation, name_excerpts, verify_quote
 from normetry_ai.inspection.checklist import ChecklistItem
 from normetry_ai.messaging.contracts import (
     Confidence,
@@ -96,6 +98,7 @@ def check_finding(
         action = None
     elif not isinstance(action, str) or not action.strip():
         action = fallback_action(item)
+    excerpts = {**regulation, **documents}
     return JudgedFinding(
         item_id=item.id,
         theme=item.theme,
@@ -104,10 +107,10 @@ def check_finding(
         verdict=verdict,
         confidence=confidence,
         # ponytail: an over-long text is cut at the contract's bound, mid-word if need be.
-        rationale=rationale.strip()[:RATIONALE_LIMIT],
+        rationale=name_excerpts(rationale, excerpts).strip()[:RATIONALE_LIMIT],
         regulation_citations=tuple(map(_regulation_citation, regulation_quotes)),
         evidence_citations=tuple(map(_evidence_citation, evidence_quotes)),
-        action=None if action is None else action.strip()[:ACTION_LIMIT],
+        action=None if action is None else name_excerpts(action, excerpts).strip()[:ACTION_LIMIT],
     )
 
 
