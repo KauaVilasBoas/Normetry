@@ -11,6 +11,9 @@ overwrite what the broker already holds.
 | `normetry-core` | nothing | `normetry.events` | `core.document-status`, `core.inspection-status` | `document.uploaded`, `document.deleted`, `inspection.requested` (any version) |
 | `normetry-ai` | nothing | `normetry.events` | `ai.documents`, `ai.inspections` | the three document and four inspection result keys (any version) |
 
+The broker checks the extra routing keys of the `CC` and `BCC` headers against the same topic
+permission, so a service cannot reach the other service's queues through them either.
+
 The services declare nothing. A user allowed to declare an exchange could bind it into
 `normetry.events` and publish any routing key through it, so declaring stays with the broker. A
 change to the contract's topology changes this file in the same pull request; the core's
