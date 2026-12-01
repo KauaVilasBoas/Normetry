@@ -40,6 +40,12 @@ public sealed class BrokerPermissionsTests : IClassFixture<DefinitionsBrokerFixt
 
     private static readonly string[] AiQueues = ["ai.documents", "ai.inspections"];
 
+    /// <summary>Nobody consumes them but an operator, as the administrator.</summary>
+    private static readonly string[] DeadLetterQueues =
+    [
+        .. CoreQueues.Concat(AiQueues).Select(queue => $"{queue}.dead-letter"),
+    ];
+
     private readonly DefinitionsBrokerFixture broker;
 
     public BrokerPermissionsTests(DefinitionsBrokerFixture broker)
@@ -54,8 +60,8 @@ public sealed class BrokerPermissionsTests : IClassFixture<DefinitionsBrokerFixt
         Cases(Core, CoreKeys, AiKeys).Concat(Cases(Ai, AiKeys, CoreKeys)).ToTheoryData();
 
     public static TheoryData<string, string, bool> Consumes() =>
-        Cases(Core, CoreQueues, [.. AiQueues, TestTopology.DocumentStatusDeadLetterQueue])
-            .Concat(Cases(Ai, AiQueues, [.. CoreQueues, "ai.documents.dead-letter"]))
+        Cases(Core, CoreQueues, [.. AiQueues, .. DeadLetterQueues])
+            .Concat(Cases(Ai, AiQueues, [.. CoreQueues, .. DeadLetterQueues]))
             .ToTheoryData();
 
     [Theory]
@@ -81,6 +87,47 @@ public sealed class BrokerPermissionsTests : IClassFixture<DefinitionsBrokerFixt
         );
 
         Assert.Equal(allowed ? null : Constants.AccessRefused, refusal);
+    }
+
+    /// <summary>
+    /// Each user's own routing key on every other exchange, and the other service's queue on the
+    /// default exchange, which routes by queue name past the topic permissions.
+    /// </summary>
+    public static TheoryData<string, string, string> OtherExchanges() =>
+        new()
+        {
+            { Core, TestTopology.DeadLetter, DocumentUploaded.RoutingKey },
+            { Core, "amq.topic", DocumentUploaded.RoutingKey },
+            { Core, "amq.direct", DocumentUploaded.RoutingKey },
+            { Core, "", "ai.documents" },
+            { Ai, TestTopology.DeadLetter, InspectionCompleted.RoutingKey },
+            { Ai, "amq.topic", InspectionCompleted.RoutingKey },
+            { Ai, "amq.direct", InspectionCompleted.RoutingKey },
+            { Ai, "", Topology.DocumentStatusQueue },
+        };
+
+    [Theory]
+    [MemberData(nameof(OtherExchanges))]
+    public async Task A_service_user_publishes_to_no_other_exchange(
+        string user,
+        string exchange,
+        string routingKey
+    )
+    {
+        var refusal = await ReplyCodeAsync(user, channel =>
+            channel
+                .BasicPublishAsync(
+                    exchange,
+                    routingKey,
+                    mandatory: false,
+                    new BasicProperties(),
+                    "{}"u8.ToArray(),
+                    Ct
+                )
+                .AsTask()
+        );
+
+        Assert.Equal(Constants.AccessRefused, refusal);
     }
 
     [Theory]
@@ -131,24 +178,60 @@ public sealed class BrokerPermissionsTests : IClassFixture<DefinitionsBrokerFixt
                     "#",
                     cancellationToken: Ct
                 ),
-            // The default exchange routes by queue name, past the topic permissions.
-            channel =>
-                channel
-                    .BasicPublishAsync(
-                        "",
-                        "core.document-status",
-                        mandatory: true,
-                        new BasicProperties(),
-                        "{}"u8.ToArray(),
-                        Ct
-                    )
-                    .AsTask(),
         ];
 
         foreach (var action in actions)
         {
             Assert.Equal(Constants.AccessRefused, await ReplyCodeAsync(user, action));
         }
+    }
+
+    /// <summary>
+    /// Sender-selected distribution: the <c>CC</c> and <c>BCC</c> headers add routing keys to a
+    /// publish, and the broker checks each against the topic permission too.
+    /// </summary>
+    public static TheoryData<string, string, bool> SenderSelected() =>
+        new()
+        {
+            { "CC", InspectionFailed.RoutingKey, true },
+            { "BCC", InspectionFailed.RoutingKey, true },
+            { "CC", DocumentDeleted.RoutingKey, false },
+            { "BCC", DocumentDeleted.RoutingKey, false },
+        };
+
+    [Theory]
+    [MemberData(nameof(SenderSelected))]
+    public async Task The_cc_and_bcc_routing_keys_need_the_topic_permission_too(
+        string header,
+        string extraKey,
+        bool allowed
+    )
+    {
+        var messageId = Guid.NewGuid().ToString();
+
+        // The AI service's own key, with another key in the header.
+        var refusal = await ReplyCodeAsync(Ai, channel =>
+            channel
+                .BasicPublishAsync(
+                    Topology.Events,
+                    InspectionCompleted.RoutingKey,
+                    mandatory: true,
+                    new BasicProperties
+                    {
+                        MessageId = messageId,
+                        Headers = new Dictionary<string, object?>
+                        {
+                            [header] = new List<object?> { extraKey },
+                        },
+                    },
+                    "{}"u8.ToArray(),
+                    Ct
+                )
+                .AsTask()
+        );
+
+        Assert.Equal(allowed ? null : Constants.AccessRefused, refusal);
+        Assert.False(await DeliveredAsync("ai.documents", messageId));
     }
 
     /// <summary>
