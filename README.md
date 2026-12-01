@@ -100,10 +100,6 @@ The web app has five screens: Overview (compliance from the latest inspection, r
 
 ### Screenshots
 
-<p align="center">
-  <img src="docs/screenshots/ask.gif" alt="Ask the Regulation: a question about how long cooked rice can stay out of temperature control. The claims stream in one at a time with their citations to FDA Food Code 3-501.19 and to the bakery's own Food Safety Plan, and the source panel opens on the quoted passage" width="880">
-</p>
-
 | Overview | Simulated inspection |
 |---|---|
 | ![Overview of Bakery Austin: 70% compliance, open actions, findings to review and results by theme](docs/screenshots/overview.png) | ![The 47 findings of an inspection, sorted by severity, with their verdicts and review state](docs/screenshots/inspection.png) |
@@ -118,9 +114,11 @@ The web app has five screens: Overview (compliance from the latest inspection, r
 
 ### Design
 
-The web app follows an approved mock: dark navy surfaces, one mint accent for actions, the Inter typeface, and a single card style for KPIs, tables, chat and inspection progress. [`docs/design/DESIGN.md`](docs/design/DESIGN.md) turns the mock into color tokens, component specs and a screen-by-screen mapping, and each built screen has its own spec next to it. The mock's sample content (ISO 27001 controls, a fictional company) is placeholder.
+The web app follows an approved mock: dark navy surfaces, one mint accent for actions, the Inter typeface, and a single card style for KPIs, tables, chat and inspection progress. [`docs/design/DESIGN.md`](docs/design/DESIGN.md) turns the [mock](docs/design/reference.png) into color tokens, component specs and a screen-by-screen mapping, and each built screen has its own spec next to it. The built Ask the Regulation screen:
 
-![Approved design mock](docs/design/reference.png)
+<p align="center">
+  <img src="docs/screenshots/ask.gif" alt="Ask the Regulation: a question about the bakery's cooling logs. The claims stream in one at a time, citing FDA Food Code 3-501.14 and the bakery's own Food Safety Plan, and the source panel opens on the quoted passage" width="880">
+</p>
 
 ## Architecture at a glance
 
