@@ -203,8 +203,12 @@ internal static class NormetryResources
             .WithArgs("--factory", "--reload-dir", "normetry_ai")
             .WithEnvironment("NORMETRY_INTERNAL_TOKEN", internalToken)
             .WithEnvironment("NORMETRY_DATABASE_URL", Psycopg(postgres, AppAiRole, appAiPassword))
-            // Setting the RabbitMQ URL turns the service's document consumer on.
-            .WithEnvironment("NORMETRY_RABBITMQ_URL", broker.Server)
+            // Setting the RabbitMQ URL turns the service's consumers on. Its own broker user:
+            // it publishes only the ai -> core keys and consumes only the ai queues.
+            .WithEnvironment(
+                "NORMETRY_RABBITMQ_URL",
+                broker.Uri(BrokerDefinitions.AiUser, broker.AiPassword)
+            )
             // Read only: a SAS for the documents container with read permission and nothing else,
             // made from the account key when the service starts (ReadOnlyBlobAccess). Only the API
             // gets the key.
@@ -308,9 +312,13 @@ internal static class NormetryResources
             .WithReference(keycloak)
             // services__ai__http__0 for the /ai/* gateway (Aspire service discovery).
             .WithReference(ai)
-            // ConnectionStrings__rabbitmq (the outbox dispatcher and the status consumer) and
+            // The outbox dispatcher and the status consumers, as the core's own broker user: it
+            // publishes only the core -> ai keys and consumes only the core queues.
+            .WithEnvironment(
+                HostingKeys.ConnectionStringVariableOf(HostingKeys.RabbitMqConnectionString),
+                broker.Uri(BrokerDefinitions.CoreUser, broker.CorePassword)
+            )
             // ConnectionStrings__blobs (uploads).
-            .WithReference(broker.Server)
             .WithReference(blobs)
             .WithEnvironment(
                 HostingKeys.EnvironmentVariableOf(HostingKeys.BlobContainerSetting),
@@ -383,7 +391,14 @@ internal sealed record NormetryBroker(
     IResourceBuilder<RabbitMQServerResource> Server,
     IResourceBuilder<ParameterResource> CorePassword,
     IResourceBuilder<ParameterResource> AiPassword
-);
+)
+{
+    /// <summary>The AMQP URI of one of the users in the broker definitions.</summary>
+    public ReferenceExpression Uri(string user, IResourceBuilder<ParameterResource> password) =>
+        ReferenceExpression.Create(
+            $"amqp://{user}:{password}@{Server.Resource.PrimaryEndpoint.Property(EndpointProperty.HostAndPort)}"
+        );
+}
 
 /// <summary>The generated password of each role the Postgres bootstrap creates.</summary>
 internal sealed record DatabasePasswords(

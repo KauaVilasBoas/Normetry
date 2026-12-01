@@ -36,7 +36,7 @@ internal static class MessageHeaders
 /// </summary>
 internal sealed class RabbitMqConnection(IConfiguration configuration) : IAsyncDisposable
 {
-    public const string ConnectionStringName = "rabbitmq";
+    public const string ConnectionStringName = HostingKeys.RabbitMqConnectionString;
 
     private readonly Uri uri = new(
         configuration.GetConnectionString(ConnectionStringName)
