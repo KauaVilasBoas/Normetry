@@ -6,8 +6,14 @@ namespace Normetry.AppHost;
 /// </summary>
 internal static class AppHostConstants
 {
-    /// <summary>The repository's <c>deploy/</c> folder: the Postgres bootstrap and the Keycloak realm.</summary>
+    /// <summary>
+    /// The repository's <c>deploy/</c> folder: the Postgres bootstrap, the Keycloak realm and the
+    /// broker definitions.
+    /// </summary>
     public const string DeployDirectory = "../../../deploy";
+
+    /// <summary>The broker definitions and the configuration that loads them.</summary>
+    public const string RabbitMqDirectory = $"{DeployDirectory}/rabbitmq";
 
     /// <summary>The Python AI service, <c>src/ai</c>.</summary>
     public const string AiDirectory = "../../ai";

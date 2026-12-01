@@ -63,6 +63,62 @@ internal static class NormetryResources
             .WithEnvironment("CORPUS_INGESTOR_PASSWORD", passwords.CorpusIngestor);
 
     /// <summary>
+    /// The queue between the core and the AI service (src/shared/contracts/messages). Kept small:
+    /// the alpine image, no management plugin. At every start the broker imports
+    /// deploy/rabbitmq/definitions.json: the topology, and one user per service that may publish
+    /// only its own routing keys and consume only its own queues. The services declare nothing.
+    /// The administrator (rabbitmq-password) is only the AppHost's health check. The data volume
+    /// keeps queued messages and the users across runs, so the generated passwords never change.
+    /// </summary>
+    public static NormetryBroker AddNormetryRabbitMQ(this IDistributedApplicationBuilder builder)
+    {
+        var adminPassword = builder.AddGeneratedSecret("rabbitmq-password");
+        var corePassword = builder.AddGeneratedSecret("rabbitmq-core-password");
+        var aiPassword = builder.AddGeneratedSecret("rabbitmq-ai-password");
+        var deploy = Path.GetFullPath(Path.Combine(builder.AppHostDirectory, RabbitMqDirectory));
+        var rabbitmq = builder
+            .AddRabbitMQ("rabbitmq", password: adminPassword)
+            .WithImageTag("4.3-alpine")
+            .WithDataVolume();
+        rabbitmq
+            .WithContainerFiles(
+                BrokerDefinitions.ConfigDirectory,
+                [
+                    new ContainerFile
+                    {
+                        Name = BrokerDefinitions.ConfigFileName,
+                        SourcePath = Path.Combine(deploy, BrokerDefinitions.ConfigFileName),
+                    },
+                ]
+            )
+            // Written into the container when it is created: the hashes never reach the host's disk.
+            .WithContainerFiles(BrokerDefinitions.Directory, async (_, cancellationToken) =>
+                [
+                    new ContainerFile
+                    {
+                        Name = BrokerDefinitions.FileName,
+                        Contents = BrokerDefinitions.Complete(
+                            await File.ReadAllTextAsync(
+                                Path.Combine(deploy, BrokerDefinitions.FileName),
+                                cancellationToken
+                            ),
+                            await ValueOf(corePassword, cancellationToken),
+                            await ValueOf(aiPassword, cancellationToken),
+                            await rabbitmq.Resource.UserNameReference.GetValueAsync(
+                                cancellationToken
+                            )
+                                ?? throw new InvalidOperationException(
+                                    "The broker has no user name."
+                                ),
+                            await ValueOf(adminPassword, cancellationToken)
+                        ),
+                    },
+                ]
+            );
+        return new NormetryBroker(rabbitmq, corePassword, aiPassword);
+    }
+
+    /// <summary>
     /// Short-lived: applies the core migrations as core_owner and exits. Only this step gets the
     /// owner connection string, because the owner can switch RLS off; the API connects as app_core.
     /// </summary>
@@ -131,7 +187,7 @@ internal static class NormetryResources
         IResourceBuilder<PostgresServerResource> postgres,
         IResourceBuilder<ParameterResource> appAiPassword,
         IResourceBuilder<ParameterResource> internalToken,
-        IResourceBuilder<RabbitMQServerResource> rabbitmq,
+        NormetryBroker broker,
         IResourceBuilder<AzureBlobStorageResource> blobs,
         IResourceBuilder<ExecutableResource> aiMigrate
     )
@@ -148,7 +204,7 @@ internal static class NormetryResources
             .WithEnvironment("NORMETRY_INTERNAL_TOKEN", internalToken)
             .WithEnvironment("NORMETRY_DATABASE_URL", Psycopg(postgres, AppAiRole, appAiPassword))
             // Setting the RabbitMQ URL turns the service's document consumer on.
-            .WithEnvironment("NORMETRY_RABBITMQ_URL", rabbitmq)
+            .WithEnvironment("NORMETRY_RABBITMQ_URL", broker.Server)
             // Read only: a SAS for the documents container with read permission and nothing else,
             // made from the account key when the service starts (ReadOnlyBlobAccess). Only the API
             // gets the key.
@@ -167,7 +223,7 @@ internal static class NormetryResources
             )
             .WithEnvironment("NORMETRY_BLOB_CONTAINER", DocumentsContainer)
             .WaitFor(postgres)
-            .WaitFor(rabbitmq)
+            .WaitFor(broker.Server)
             .WaitFor(blobs)
             .WaitForCompletion(aiMigrate);
 
@@ -227,7 +283,7 @@ internal static class NormetryResources
         IResourceBuilder<ParameterResource> internalToken,
         IResourceBuilder<KeycloakResource> keycloak,
         IResourceBuilder<UvicornAppResource> ai,
-        IResourceBuilder<RabbitMQServerResource> rabbitmq,
+        NormetryBroker broker,
         IResourceBuilder<AzureBlobStorageResource> blobs,
         IResourceBuilder<ProjectResource> coreMigrate
     ) =>
@@ -254,7 +310,7 @@ internal static class NormetryResources
             .WithReference(ai)
             // ConnectionStrings__rabbitmq (the outbox dispatcher and the status consumer) and
             // ConnectionStrings__blobs (uploads).
-            .WithReference(rabbitmq)
+            .WithReference(broker.Server)
             .WithReference(blobs)
             .WithEnvironment(
                 HostingKeys.EnvironmentVariableOf(HostingKeys.BlobContainerSetting),
@@ -262,7 +318,7 @@ internal static class NormetryResources
             )
             .WaitFor(keycloak)
             .WaitFor(postgres)
-            .WaitFor(rabbitmq)
+            .WaitFor(broker.Server)
             .WaitFor(blobs)
             .WaitForCompletion(coreMigrate);
 
@@ -311,7 +367,23 @@ internal static class NormetryResources
             $"postgresql+psycopg://{role}:{password}@{db.Property(EndpointProperty.HostAndPort)}/{Database}"
         );
     }
+
+    private static async Task<string> ValueOf(
+        IResourceBuilder<ParameterResource> parameter,
+        CancellationToken cancellationToken
+    ) =>
+        await parameter.Resource.GetValueAsync(cancellationToken)
+        ?? throw new InvalidOperationException(
+            $"The parameter {parameter.Resource.Name} is empty."
+        );
 }
+
+/// <summary>The broker and the generated password of each service's broker user.</summary>
+internal sealed record NormetryBroker(
+    IResourceBuilder<RabbitMQServerResource> Server,
+    IResourceBuilder<ParameterResource> CorePassword,
+    IResourceBuilder<ParameterResource> AiPassword
+);
 
 /// <summary>The generated password of each role the Postgres bootstrap creates.</summary>
 internal sealed record DatabasePasswords(
