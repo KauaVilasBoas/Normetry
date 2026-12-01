@@ -6,11 +6,15 @@ One citation that fails drops the whole claim. The guard is deterministic and ca
 """
 
 import html
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 
 from normetry_ai.ingestion.normalize import locate, normalize_text
 from normetry_ai.retrieval.models import RetrievedChunk
+
+# What the web app calls a document with no title (src/web/src/copy.ts, untitledDocument).
+UNTITLED_DOCUMENT = "Untitled document"
 
 
 @dataclass(frozen=True, slots=True)
@@ -77,3 +81,23 @@ def verify_quote(
         return None
     start, end = locate(chunk.content, quote) or (None, None)
     return Citation(chunk, quote, start, end)
+
+
+def name_excerpts(text: str, excerpts: Mapping[str, RetrievedChunk]) -> str:
+    """`text` with every excerpt id of `excerpts` (E1, R1, D4: the prompt's ids, which the reader
+    never sees) replaced by the excerpt's name, as the web app shows its citation: a regulation
+    passage by its source and section ("FDA Food Code 2026 3-501.14"), a document by its title.
+
+    Only whole tokens are replaced (R1 in "R10" or "DR1" stays), and any id not in `excerpts`
+    stays as written.
+    """
+    if not excerpts:
+        return text
+    ids = re.compile(r"\b(?:" + "|".join(map(re.escape, excerpts)) + r")\b")
+    return ids.sub(lambda match: _excerpt_name(excerpts[match.group()]), text)
+
+
+def _excerpt_name(chunk: RetrievedChunk) -> str:
+    if chunk.is_document:
+        return chunk.document_title or UNTITLED_DOCUMENT
+    return " ".join(filter(None, (chunk.source_title, chunk.section_path)))
