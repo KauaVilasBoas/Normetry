@@ -151,33 +151,102 @@ public sealed class BrokerPermissionsTests : IClassFixture<DefinitionsBrokerFixt
         }
     }
 
+    /// <summary>
+    /// Reads the queues and routes through the bindings as the administrator, but declares
+    /// nothing new: the class shares one broker, and a binding added here would hide one missing
+    /// from the definitions.
+    /// </summary>
     [Fact]
-    public async Task The_definitions_declare_the_contracts_queues()
+    public async Task The_definitions_declare_the_contracts_queues_and_bindings()
+    {
+        await using var connection = await broker.ConnectAsync(DefinitionsBrokerFixture.Admin);
+        await using var channel = await connection.CreateChannelAsync(
+            new CreateChannelOptions(
+                publisherConfirmationsEnabled: true,
+                publisherConfirmationTrackingEnabled: true
+            ),
+            Ct
+        );
+        foreach (var queue in CoreQueues.Concat(AiQueues))
+        {
+            // Passive first: a declaration of a missing queue would create it.
+            await channel.QueueDeclarePassiveAsync(queue, Ct);
+            await channel.QueueDeclarePassiveAsync($"{queue}.dead-letter", Ct);
+            // Declared again with the contract's arguments: any difference closes the channel
+            // with PRECONDITION_FAILED.
+            await DeclareAsync(channel, queue, TestTopology.ConsumedQueueArguments(queue));
+            await DeclareAsync(
+                channel,
+                $"{queue}.dead-letter",
+                new Dictionary<string, object?> { ["x-queue-type"] = "quorum" }
+            );
+            // Mandatory: a missing dead-letter binding returns the message and throws.
+            await channel.BasicPublishAsync(
+                TestTopology.DeadLetter,
+                queue,
+                mandatory: true,
+                new BasicProperties(),
+                "{}"u8.ToArray(),
+                Ct
+            );
+        }
+
+        (string Key, string Queue)[] bindings =
+        [
+            .. CoreKeys.Select(key =>
+                (key, key == InspectionRequested.RoutingKey ? "ai.inspections" : "ai.documents")
+            ),
+            .. TestTopology.DocumentStatusRoutingKeys.Select(key =>
+                (key, Topology.DocumentStatusQueue)
+            ),
+            .. TestTopology.InspectionStatusRoutingKeys.Select(key =>
+                (key, Topology.InspectionStatusQueue)
+            ),
+        ];
+        foreach (var (key, queue) in bindings)
+        {
+            var messageId = Guid.NewGuid().ToString();
+            await channel.BasicPublishAsync(
+                Topology.Events,
+                key,
+                mandatory: true,
+                new BasicProperties { MessageId = messageId },
+                "{}"u8.ToArray(),
+                Ct
+            );
+            Assert.True(await DeliveredAsync(queue, messageId), $"{key} does not reach {queue}");
+        }
+    }
+
+    private static Task<QueueDeclareOk> DeclareAsync(
+        IChannel channel,
+        string queue,
+        IDictionary<string, object?> arguments
+    ) =>
+        channel.QueueDeclareAsync(
+            queue,
+            durable: true,
+            exclusive: false,
+            autoDelete: false,
+            arguments,
+            cancellationToken: Ct
+        );
+
+    /// <summary>
+    /// Whether <paramref name="queue"/> holds the message <paramref name="messageId"/>, read as
+    /// the administrator. A confirmed publish is already enqueued, so draining the queue (other
+    /// tests' messages too) finds it or proves it absent.
+    /// </summary>
+    private async Task<bool> DeliveredAsync(string queue, string messageId)
     {
         await using var connection = await broker.ConnectAsync(DefinitionsBrokerFixture.Admin);
         await using var channel = await connection.CreateChannelAsync(cancellationToken: Ct);
-        string[] queues = [.. CoreQueues, .. AiQueues];
-        foreach (var queue in queues.SelectMany(queue => new[] { queue, $"{queue}.dead-letter" }))
+        var found = false;
+        while (await channel.BasicGetAsync(queue, autoAck: true, Ct) is { } message)
         {
-            // Passive: a missing queue closes the channel with NOT_FOUND.
-            await channel.QueueDeclarePassiveAsync(queue, Ct);
+            found |= message.BasicProperties.MessageId == messageId;
         }
-
-        // Declared again with the contract's arguments: any difference closes the channel with
-        // PRECONDITION_FAILED.
-        await TestTopology.DeclareDocumentStatusQueueAsync(channel, Ct);
-        await TestTopology.DeclareInspectionStatusQueueAsync(channel, Ct);
-        foreach (var queue in AiQueues)
-        {
-            await channel.QueueDeclareAsync(
-                queue,
-                durable: true,
-                exclusive: false,
-                autoDelete: false,
-                arguments: TestTopology.ConsumedQueueArguments(queue),
-                cancellationToken: Ct
-            );
-        }
+        return found;
     }
 
     /// <summary>
