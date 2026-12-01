@@ -3,8 +3,8 @@
 `definitions.json` holds what the broker between the core and the AI service needs: the topology of
 `src/shared/contracts/messages/README.md` (both exchanges, the four queues with their dead-letter
 queues, the bindings) and one user per service with what it may do. `90-normetry.conf` tells the
-broker to import the file at every start, before it accepts connections. On a broker that already
-holds them, the import changes nothing.
+broker to import the file at every start, before it accepts connections. The import does not
+overwrite what the broker already holds.
 
 | User | Configure | Write | Read | Topic write on `normetry.events` |
 |---|---|---|---|---|

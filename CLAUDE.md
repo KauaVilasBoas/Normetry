@@ -17,7 +17,7 @@ Multi-tenant compliance copilot for regulated establishments (food service first
 | `corpus/` | versioned regulation texts + download scripts | |
 | `docs/adr/` | architecture decision records | `adr` skill |
 | `docs/design/` | approved UI reference (`reference.png`) + design system (`DESIGN.md`) | `normetry-design-system` skill |
-| `deploy/` | PostgreSQL bootstrap (`postgres/init/`), Keycloak dev realm; later docker-compose, Terraform | READMEs in `deploy/postgres/`, `deploy/keycloak/` |
+| `deploy/` | PostgreSQL bootstrap (`postgres/init/`), Keycloak dev realm, RabbitMQ definitions (topology and one broker user per service); later docker-compose, Terraform | READMEs in `deploy/postgres/`, `deploy/keycloak/`, `deploy/rabbitmq/` |
 
 ## Invariants (changing one needs a new ADR)
 
