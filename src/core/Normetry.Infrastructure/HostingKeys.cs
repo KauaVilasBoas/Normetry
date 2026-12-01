@@ -18,6 +18,9 @@ public static class HostingKeys
     /// <summary>The migrator's only connection string: the <c>core_owner</c> role.</summary>
     public const string MigrationsConnectionString = "core-migrations";
 
+    /// <summary>The broker's AMQP URI, as the core's own broker user.</summary>
+    public const string RabbitMqConnectionString = "rabbitmq";
+
     /// <summary>The token the gateway sends the AI service.</summary>
     public const string InternalTokenSetting = "Ai:InternalToken";
 

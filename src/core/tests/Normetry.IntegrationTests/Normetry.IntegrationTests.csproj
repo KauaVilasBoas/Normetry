@@ -14,10 +14,23 @@
     <ProjectReference Include="..\..\Normetry.Migrations\Normetry.Migrations.csproj" />
   </ItemGroup>
   <ItemGroup>
+    <!-- How the AppHost completes the broker definitions, so the tests load the same ones. -->
+    <Compile
+      Include="..\..\Normetry.AppHost\BrokerDefinitions.cs"
+      Link="Messaging\BrokerDefinitions.cs"
+    />
+  </ItemGroup>
+  <ItemGroup>
     <!-- The same bootstrap the AppHost mounts, copied next to the tests for the container. -->
     <None
       Include="..\..\..\..\deploy\postgres\init\**"
       Link="postgres-init\%(RecursiveDir)%(Filename)%(Extension)"
+      CopyToOutputDirectory="PreserveNewest"
+    />
+    <!-- The broker definitions and configuration the AppHost loads, for BrokerPermissionsTests. -->
+    <None
+      Include="..\..\..\..\deploy\rabbitmq\**"
+      Link="rabbitmq\%(RecursiveDir)%(Filename)%(Extension)"
       CopyToOutputDirectory="PreserveNewest"
     />
     <!-- The demo documents the development seed uploads, checked through the real commands. -->
