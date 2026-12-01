@@ -1,0 +1,261 @@
+{
+  "vhosts": [{ "name": "/" }],
+  "users": [
+    {
+      "name": "normetry-core",
+      "password_hash": "",
+      "hashing_algorithm": "rabbit_password_hashing_sha256",
+      "tags": []
+    },
+    {
+      "name": "normetry-ai",
+      "password_hash": "",
+      "hashing_algorithm": "rabbit_password_hashing_sha256",
+      "tags": []
+    }
+  ],
+  "permissions": [
+    {
+      "user": "normetry-core",
+      "vhost": "/",
+      "configure": "^$",
+      "write": "^normetry\\.events$",
+      "read": "^core\\.(document|inspection)-status$"
+    },
+    {
+      "user": "normetry-ai",
+      "vhost": "/",
+      "configure": "^$",
+      "write": "^normetry\\.events$",
+      "read": "^ai\\.(documents|inspections)$"
+    }
+  ],
+  "topic_permissions": [
+    {
+      "user": "normetry-core",
+      "vhost": "/",
+      "exchange": "normetry.events",
+      "write": "^(document\\.(uploaded|deleted)|inspection\\.requested)\\.v[0-9]+$",
+      "read": "^$"
+    },
+    {
+      "user": "normetry-ai",
+      "vhost": "/",
+      "exchange": "normetry.events",
+      "write": "^(document\\.(ingestion-started|indexed|ingestion-failed)|inspection\\.(started|progressed|completed|failed))\\.v[0-9]+$",
+      "read": "^$"
+    }
+  ],
+  "exchanges": [
+    {
+      "name": "normetry.events",
+      "vhost": "/",
+      "type": "topic",
+      "durable": true,
+      "auto_delete": false,
+      "internal": false,
+      "arguments": {}
+    },
+    {
+      "name": "normetry.dead-letter",
+      "vhost": "/",
+      "type": "direct",
+      "durable": true,
+      "auto_delete": false,
+      "internal": false,
+      "arguments": {}
+    }
+  ],
+  "queues": [
+    {
+      "name": "ai.documents",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum",
+        "x-dead-letter-exchange": "normetry.dead-letter",
+        "x-dead-letter-routing-key": "ai.documents",
+        "x-delivery-limit": 4
+      }
+    },
+    {
+      "name": "ai.documents.dead-letter",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": { "x-queue-type": "quorum" }
+    },
+    {
+      "name": "ai.inspections",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum",
+        "x-dead-letter-exchange": "normetry.dead-letter",
+        "x-dead-letter-routing-key": "ai.inspections",
+        "x-delivery-limit": 4
+      }
+    },
+    {
+      "name": "ai.inspections.dead-letter",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": { "x-queue-type": "quorum" }
+    },
+    {
+      "name": "core.document-status",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum",
+        "x-dead-letter-exchange": "normetry.dead-letter",
+        "x-dead-letter-routing-key": "core.document-status",
+        "x-delivery-limit": 4
+      }
+    },
+    {
+      "name": "core.document-status.dead-letter",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": { "x-queue-type": "quorum" }
+    },
+    {
+      "name": "core.inspection-status",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": {
+        "x-queue-type": "quorum",
+        "x-dead-letter-exchange": "normetry.dead-letter",
+        "x-dead-letter-routing-key": "core.inspection-status",
+        "x-delivery-limit": 4
+      }
+    },
+    {
+      "name": "core.inspection-status.dead-letter",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": { "x-queue-type": "quorum" }
+    }
+  ],
+  "bindings": [
+    {
+      "source": "normetry.events",
+      "vhost": "/",
+      "destination": "ai.documents",
+      "destination_type": "queue",
+      "routing_key": "document.uploaded.v1",
+      "arguments": {}
+    },
+    {
+      "source": "normetry.events",
+      "vhost": "/",
+      "destination": "ai.documents",
+      "destination_type": "queue",
+      "routing_key": "document.deleted.v1",
+      "arguments": {}
+    },
+    {
+      "source": "normetry.dead-letter",
+      "vhost": "/",
+      "destination": "ai.documents.dead-letter",
+      "destination_type": "queue",
+      "routing_key": "ai.documents",
+      "arguments": {}
+    },
+    {
+      "source": "normetry.events",
+      "vhost": "/",
+      "destination": "ai.inspections",
+      "destination_type": "queue",
+      "routing_key": "inspection.requested.v1",
+      "arguments": {}
+    },
+    {
+      "source": "normetry.dead-letter",
+      "vhost": "/",
+      "destination": "ai.inspections.dead-letter",
+      "destination_type": "queue",
+      "routing_key": "ai.inspections",
+      "arguments": {}
+    },
+    {
+      "source": "normetry.events",
+      "vhost": "/",
+      "destination": "core.document-status",
+      "destination_type": "queue",
+      "routing_key": "document.ingestion-started.v1",
+      "arguments": {}
+    },
+    {
+      "source": "normetry.events",
+      "vhost": "/",
+      "destination": "core.document-status",
+      "destination_type": "queue",
+      "routing_key": "document.indexed.v1",
+      "arguments": {}
+    },
+    {
+      "source": "normetry.events",
+      "vhost": "/",
+      "destination": "core.document-status",
+      "destination_type": "queue",
+      "routing_key": "document.ingestion-failed.v1",
+      "arguments": {}
+    },
+    {
+      "source": "normetry.dead-letter",
+      "vhost": "/",
+      "destination": "core.document-status.dead-letter",
+      "destination_type": "queue",
+      "routing_key": "core.document-status",
+      "arguments": {}
+    },
+    {
+      "source": "normetry.events",
+      "vhost": "/",
+      "destination": "core.inspection-status",
+      "destination_type": "queue",
+      "routing_key": "inspection.started.v1",
+      "arguments": {}
+    },
+    {
+      "source": "normetry.events",
+      "vhost": "/",
+      "destination": "core.inspection-status",
+      "destination_type": "queue",
+      "routing_key": "inspection.progressed.v1",
+      "arguments": {}
+    },
+    {
+      "source": "normetry.events",
+      "vhost": "/",
+      "destination": "core.inspection-status",
+      "destination_type": "queue",
+      "routing_key": "inspection.completed.v1",
+      "arguments": {}
+    },
+    {
+      "source": "normetry.events",
+      "vhost": "/",
+      "destination": "core.inspection-status",
+      "destination_type": "queue",
+      "routing_key": "inspection.failed.v1",
+      "arguments": {}
+    },
+    {
+      "source": "normetry.dead-letter",
+      "vhost": "/",
+      "destination": "core.inspection-status.dead-letter",
+      "destination_type": "queue",
+      "routing_key": "core.inspection-status",
+      "arguments": {}
+    }
+  ]
+}

@@ -5,7 +5,7 @@ var builder = DistributedApplication.CreateBuilder(args);
 
 var internalToken = builder.AddGeneratedSecret("internal-token");
 var passwords = builder.AddDatabasePasswords();
-var rabbitmqPassword = builder.AddGeneratedSecret("rabbitmq-password");
+var broker = builder.AddNormetryRabbitMQ();
 
 var postgres = builder.AddNormetryPostgres(passwords);
 
@@ -27,14 +27,6 @@ var keycloak = builder
     )
     .WithRealmImport($"{DeployDirectory}/keycloak/normetry-realm.json");
 
-// The queue between the core and the AI service (src/shared/contracts/messages). Kept small: the
-// alpine image, no management plugin. The data volume keeps queued messages across runs, and a
-// generated password that never changes, because the broker keeps its users in that volume.
-var rabbitmq = builder
-    .AddRabbitMQ("rabbitmq", password: rabbitmqPassword)
-    .WithImageTag("4.3-alpine")
-    .WithDataVolume();
-
 // Azurite (Azure Blob Storage locally; the same SDK reaches Azure in production). The AppHost
 // creates the documents container on startup; the data volume keeps the uploaded files, which
 // core.document_versions points to.
@@ -46,7 +38,7 @@ var coreMigrate = builder.AddCoreMigrations(postgres, passwords.CoreOwner);
 var aiMigrate = builder.AddAiMigrations(postgres, passwords.AiOwner);
 builder.AddCorpusIngest(postgres, passwords.CorpusIngestor, aiMigrate);
 var ai = builder
-    .AddAiService(postgres, passwords.AppAi, internalToken, rabbitmq, blobs, aiMigrate)
+    .AddAiService(postgres, passwords.AppAi, internalToken, broker, blobs, aiMigrate)
     .WithInternalTokenHealthCheck(internalToken);
 var api = builder.AddCoreApi(
     postgres,
@@ -55,7 +47,7 @@ var api = builder.AddCoreApi(
     internalToken,
     keycloak,
     ai,
-    rabbitmq,
+    broker,
     blobs,
     coreMigrate
 );
