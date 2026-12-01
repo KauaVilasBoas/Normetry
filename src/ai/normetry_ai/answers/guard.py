@@ -2,7 +2,8 @@
 
 A citation checks out when its excerpt id was retrieved for this answer and its quote, after the
 same normalize_text the corpus parser and the golden dataset use, appears in that chunk's text.
-One citation that fails drops the whole claim. The guard is deterministic and calls no model.
+One citation that fails drops the whole claim. An excerpt id written in a kept claim's text (E1)
+becomes the excerpt's name (`name_excerpts`). The guard is deterministic and calls no model.
 """
 
 import html
@@ -59,7 +60,7 @@ def check_claim(
         checked.append(verified)
     if not checked:
         return None
-    return Claim(text.strip(), tuple(checked))
+    return Claim(name_excerpts(text, excerpts).strip(), tuple(checked))
 
 
 def verify_quote(

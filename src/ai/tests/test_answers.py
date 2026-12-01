@@ -298,6 +298,25 @@ def test_a_document_citation_carries_its_document() -> None:
     assert events == [Claim(claim["text"], (cited(SOP, SOP_QUOTE),)), Answered()]
 
 
+def test_excerpt_ids_in_a_claim_become_their_names() -> None:
+    claim = raw_claim(
+        "E1 sets 5°C (41°F) or less and E2 sets 4°C; E3, E10 and BE1 stay as written.",
+        ("E1", COLD_QUOTE),
+        ("E2", SOP_QUOTE),
+    )
+
+    events, _ = run(FakeModel(claim), [COLD, SOP])
+
+    assert events == [
+        Claim(
+            "FDA Food Code 3-501.16 sets 5°C (41°F) or less and Cold holding SOP sets 4°C; "
+            "E3, E10 and BE1 stay as written.",
+            (cited(COLD, COLD_QUOTE), cited(SOP, SOP_QUOTE)),
+        ),
+        Answered(),
+    ]
+
+
 @pytest.mark.parametrize(
     ("regulation_score", "document_score", "refused"),
     [(0.1, 0.9, False), (0.9, 0.1, False), (0.49, 0.1, True)],
