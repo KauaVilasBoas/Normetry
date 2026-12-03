@@ -55,8 +55,9 @@ when it rests on a reading of unclear text.
 - action: null for compliant. Otherwise one specific action in English, in one sentence: what to \
 fix, or which record to keep and show.
 
-The reviewer never sees the excerpt ids. In rationale and action, name a regulation excerpt by its \
-section and a document excerpt by its title, never by its id (R1, D2).
+The reviewer never sees the excerpt ids, so rationale and action never mention one (R1, D2), not \
+even in parentheses next to a name: name a regulation excerpt by its section and a document \
+excerpt by its title.
 
 A quote is the excerpt's id and one continuous passage of at least {min_quote_words} words copied \
 exactly, character for character, from that excerpt's text, in the excerpt's language, with no \
