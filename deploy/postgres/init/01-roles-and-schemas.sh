@@ -39,9 +39,16 @@ REVOKE TEMPORARY ON DATABASE :"DBNAME" FROM PUBLIC;
 -- Alembic for ai) run as the owner; ai must exist before Alembic writes ai.alembic_version.
 CREATE SCHEMA core AUTHORIZATION core_owner;
 CREATE SCHEMA ai AUTHORIZATION ai_owner;
+-- The permission store of the Lumen.Authorization library (ADR 016). The library names the schema
+-- (capital L, so always quoted) and creates its tables and its migrations history in it; the core
+-- migration step runs its migrations as core_owner, who cannot create a schema.
+CREATE SCHEMA "Lumen" AUTHORIZATION core_owner;
 
 -- App roles get DML on what the owner creates later, never ownership. RLS restricts the rows.
 GRANT USAGE ON SCHEMA core TO app_core;
+-- No default privileges in "Lumen": a core migration grants app_core what the library needs on
+-- each table and nothing on the history. Its tables have no tenant column and no RLS.
+GRANT USAGE ON SCHEMA "Lumen" TO app_core;
 ALTER DEFAULT PRIVILEGES FOR ROLE core_owner IN SCHEMA core
   GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO app_core;
 ALTER DEFAULT PRIVILEGES FOR ROLE core_owner IN SCHEMA core
