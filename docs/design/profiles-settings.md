@@ -152,6 +152,7 @@ The breakpoint is `md`, 768px, the same as `media.list` in chat. Main scrolls, u
 | `establishments.manage` | Nothing yet: the screen doesn't exist |
 | `profiles.read` | Settings (nav item, read-only Profiles tab) |
 | `profiles.manage` | New profile, Rename, Delete, permission checkboxes and Save, the users' Profiles menus |
+| `mcp.*` | Nothing in the web app: what an AI agent connected by the person may do (§10) |
 
 **Refused and no-access states.** All render in main as a `Message` inside a card (`p-5 max-w-160`, like the establishments card) with `Lock` 20 `text-neutral`:
 - **No permissions at all** (a user with no profile): "You don't have access yet" / "Ask an administrator in your organization to give you a profile, then reload this page." The sidebar shows only the logo, the tenant label and the user card. Do not call `/establishments`.
@@ -197,6 +198,7 @@ The breakpoint is `md`, 768px, the same as `media.list` in chat. Main scrolls, u
 | Ask the Regulation | `chat.ask` | Ask questions | Ask about the regulation that applies to an establishment. |
 | Profiles | `profiles.read` | View profiles | See profiles, their permissions and who holds them. |
 | | `profiles.manage` | Manage profiles | Create, change and delete profiles, and give them to people. |
+| AI agents | `mcp.list_establishments` | List establishments | Lets the agent see the organization's establishments. |
 
 **Name dialog**
 - Titles: "New profile" / "Rename profile".
@@ -260,3 +262,34 @@ Below 768px, the back link "Profiles" comes first on the detail route.
 3. **Read dependency** (accepted). Checking any other permission of an area also checks `<area>.read`. Unchecking `<area>.read` unchecks the rest of the area. The server applies the same rule: it adds `<area>.read` whenever any other permission of that area is granted.
 4. **DESIGN.md §5 additions** (accepted): Tab strip, Tag, Checkbox (native, 16px, `accent-color: --mint`, inside a 44px label row), Text field (the login spec's field ported to the SPA) and Form dialog (the alert-dialog surface, max width 400; the upload dialog widens it to 480). They land in DESIGN.md with the web PR.
 5. **Skipped:** a confirmation when you remove your own `profiles.manage`. The lockout guard keeps the organization safe, and another Owner can restore it. Add it if users trip over this.
+
+## 10. AI agents group (#273)
+
+The catalog's `mcp` area holds one permission per MCP tool. The editor shows it as the group "AI agents": what an AI agent may do for a person with the profile.
+
+**Layout.** The last known group, after Profiles, inside a wrapper with a 1px `--border` top edge and 16px above the legend (the border is on the wrapper: a legend interrupts a fieldset's own border). Under the legend, one intro line, 12px `text-text-secondary`, `max-w-160`, full width above the rows; the fieldset points at it with `aria-describedby`. Rows are the Checkbox and Read-only rows of §3, two columns from 1280px. No icon on the legend or the rows: no other legend has one.
+
+**Missing permission.** A tool also needs the permission for the data it reads (`toolRequirements` in `settings/profiles.ts`). Granting the tool does not grant it.
+
+- While a granted tool lacks one, its row shows a note under the description: `CircleAlert` 16 `text-text-secondary` and a 12px white line, the Text field's error line. No status colors.
+- It follows the draft, so it comes and goes as boxes change, before Save. Save is never blocked.
+- It shows on read-only rows too. It never shows on Owner, on a tool that is not granted, or on an unknown tool.
+- The note is inside the label row and joins the checkbox's `aria-describedby` after the description. When a toggle makes a note appear or go, the screen's polite region says so, because the toggle may be in another group.
+
+**States.** Owner: every tool granted, read-only. Without `profiles.manage`: read-only rows. An unknown `mcp.*` name shows as sent, in this group, with no description. With no `mcp.*` permission in the catalog the group does not render. The loading skeleton does not change.
+
+**Copy**
+
+- Legend: "AI agents".
+- Intro: "What an AI agent, such as Claude, may do on behalf of a person with this profile once they connect it to Normetry (through MCP). The agent never gets more than the person has." This is the only place "MCP" appears.
+- Note: "Won't work yet: this profile also needs {permissions}." `{permissions}` is the quoted labels joined by `Intl.ListFormat`, for example “View establishments”.
+- Announced: "{tool} won't work for AI agents until this profile has {permissions}." and "{tool} no longer needs anything else."
+
+| Permission | Label | Description | Needs |
+|---|---|---|---|
+| `mcp.list_establishments` | List establishments | Lets the agent see the organization's establishments. | `establishments.read` |
+
+**Decisions**
+
+1. The group has no "read" rule: decision 3 of §9 does not apply, and taking `establishments.read` away leaves the tool granted, with the note.
+2. Skipped: a "grant it" action in the note. Giving people access to data stays a separate choice.
