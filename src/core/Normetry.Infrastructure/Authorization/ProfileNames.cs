@@ -28,8 +28,9 @@ internal static class ProfileNames
     public static string Stored(Guid tenant, string name) =>
         $"{Base64Url.EncodeToString(tenant.ToByteArray())}{Separator}{name}";
 
-    /// <summary>The name as the tenant wrote it.</summary>
-    public static string Display(string stored) => stored[PrefixLength..];
+    /// <summary>The name as the tenant wrote it; a name without a tenant's prefix as it is.</summary>
+    public static string Display(string stored) =>
+        TenantOf(stored) is null ? stored : stored[PrefixLength..];
 
     /// <summary>The tenant in front of a stored name, or none when it has no such prefix.</summary>
     public static Guid? TenantOf(string stored)
