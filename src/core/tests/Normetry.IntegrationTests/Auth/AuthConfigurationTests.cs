@@ -294,6 +294,9 @@ public sealed class AuthConfigurationTests(ApiFactory factory) : IClassFixture<A
                 .Code
         );
         Assert.Null(await provider.GetPolicyAsync("NoSuchPolicy"));
+        // Lumen's provider alone would make this a permission policy without the tenant: a
+        // forgotten "permission:" prefix must be no policy at all, which fails the request.
+        Assert.Null(await provider.GetPolicyAsync(Permissions.Establishments.Read));
         Assert.Equal(tenant.Requirements, (await provider.GetFallbackPolicyAsync())!.Requirements);
         Assert.NotEmpty((await provider.GetDefaultPolicyAsync()).Requirements);
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
