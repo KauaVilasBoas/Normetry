@@ -1,10 +1,19 @@
+using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
+using Normetry.Application.Identity;
 using Normetry.Domain.Establishments;
+using Normetry.Domain.Identity;
+using Normetry.Infrastructure.Persistence;
 
 namespace Normetry.IntegrationTests.Database;
 
 /// <summary>
-/// Tenants, users, establishments and documents a test makes for itself, written in SQL as
-/// app_core under RLS. Profiles get exactly the permissions given: no implied reads, unlike the API.
+/// Tenants, users, establishments and documents a test makes for itself, as app_core under RLS.
+/// Rows of the core are written in SQL; profiles and who holds them go through the API's own
+/// <see cref="IProfileRepository"/> (Lumen stores them, ADR 016), so the permission cache of
+/// that API learns of every change. Profiles get exactly the permissions given: no implied reads,
+/// unlike the API. A user who holds a profile needs a <c>sub</c> that is a UUID.
 /// </summary>
 public static class TestTenants
 {
@@ -22,30 +31,28 @@ public static class TestTenants
     )
     {
         var tenant = id ?? Guid.NewGuid();
-        var owner = Guid.CreateVersion7();
-        await using var session = await Session.BeginAsync(db.ConnectionString("app_core"), tenant);
-        await session.ExecuteAsync(
-            "INSERT INTO core.tenants (id, name) VALUES ($1, 'Tenant')",
-            tenant
-        );
-        // Manager and Auditor exist like in a real tenant, but grant nothing here.
-        await session.ExecuteAsync(
-            """
-            INSERT INTO core.profiles (tenant_id, id, name, system_key, grants_all)
-            VALUES ($1, $2, 'Owner', 'owner', true),
-                   ($1, $3, 'Manager', 'manager', false),
-                   ($1, $4, 'Auditor', 'auditor', false)
-            """,
-            tenant,
-            owner,
-            Guid.CreateVersion7(),
-            Guid.CreateVersion7()
-        );
-        foreach (var sub in owners)
+        await using (
+            var session = await Session.BeginAsync(db.ConnectionString("app_core"), tenant)
+        )
         {
-            await AssignAsync(session, tenant, sub, owner);
+            await session.ExecuteAsync(
+                "INSERT INTO core.tenants (id, name) VALUES ($1, 'Tenant')",
+                tenant
+            );
+            await session.CommitAsync();
         }
-        await session.CommitAsync();
+        await InTenantAsync(db.Api, tenant, async services =>
+        {
+            var profiles = services.GetRequiredService<IProfileRepository>();
+            // Manager and Auditor exist like in a real tenant, but grant nothing here.
+            var owner = await CreateSystemAsync(profiles, Profile.SystemKeys.Owner);
+            await CreateSystemAsync(profiles, Profile.SystemKeys.Manager);
+            await CreateSystemAsync(profiles, Profile.SystemKeys.Auditor);
+            foreach (var sub in owners)
+            {
+                await AssignAsync(services, sub, owner);
+            }
+        });
         return tenant;
     }
 
@@ -60,26 +67,74 @@ public static class TestTenants
         params string[] permissions
     )
     {
-        var profile = Guid.CreateVersion7();
-        await using var session = await Session.BeginAsync(db.ConnectionString("app_core"), tenant);
-        await session.ExecuteAsync(
-            "INSERT INTO core.profiles (tenant_id, id, name, grants_all) VALUES ($1, $2, $3, false)",
-            tenant,
-            profile,
-            $"Test {profile}"
-        );
-        foreach (var permission in permissions)
+        var profile = Guid.Empty;
+        await InTenantAsync(db.Api, tenant, async services =>
         {
-            await session.ExecuteAsync(
-                "INSERT INTO core.profile_permissions VALUES ($1, $2, $3)",
-                tenant,
-                profile,
-                permission
-            );
-        }
-        await AssignAsync(session, tenant, sub, profile);
-        await session.CommitAsync();
+            profile = (
+                await services
+                    .GetRequiredService<IProfileRepository>()
+                    .CreateAsync($"Test {Guid.NewGuid()}", null, permissions, default)
+            )!.Value;
+            await AssignAsync(services, sub, profile);
+        });
         return profile;
+    }
+
+    /// <summary>A user row of <paramref name="tenant"/> who holds no profile.</summary>
+    public static Task AddUserAsync(DatabaseFixture db, Guid tenant, string sub) =>
+        InTenantAsync(db.Api, tenant, services =>
+            services.GetRequiredService<IUserRepository>().SyncAsync(sub, null, null, default)
+        );
+
+    /// <summary>
+    /// Replaces what a profile of <paramref name="tenant"/> grants, the way a request to
+    /// <paramref name="api"/> would: the change reaches that API's next permission check.
+    /// </summary>
+    public static Task SetPermissionsAsync(
+        WebApplicationFactory<Program> api,
+        Guid tenant,
+        Guid profile,
+        params string[] permissions
+    ) =>
+        InTenantAsync(api, tenant, services =>
+            services
+                .GetRequiredService<IProfileRepository>()
+                .SetPermissionsAsync(profile, permissions, default)
+        );
+
+    /// <summary>Takes the profile from the user, the way a request to <paramref name="api"/> would.</summary>
+    public static Task UnassignAsync(
+        WebApplicationFactory<Program> api,
+        Guid tenant,
+        string sub,
+        Guid profile
+    ) =>
+        InTenantAsync(api, tenant, services =>
+            services
+                .GetRequiredService<IProfileRepository>()
+                .UnassignAsync(Guid.Parse(sub), profile, default)
+        );
+
+    /// <summary>
+    /// Runs <paramref name="work"/> in a scope of <paramref name="api"/> for the tenant, inside
+    /// one committed transaction, like a background service of the API.
+    /// </summary>
+    public static async Task InTenantAsync(
+        WebApplicationFactory<Program> api,
+        Guid tenant,
+        Func<IServiceProvider, Task> work
+    )
+    {
+        await using var scope = TenantScope.Open(
+            api.Services.GetRequiredService<IServiceScopeFactory>(),
+            NullLogger.Instance,
+            tenant
+        );
+        var core = scope.Services.GetRequiredService<CoreDbContext>();
+        await using var transaction = await core.Database.BeginTransactionAsync();
+        await work(scope.Services);
+        await core.SaveChangesAsync();
+        await transaction.CommitAsync();
     }
 
     /// <summary>A new establishment of <paramref name="tenant"/>. Returns its id.</summary>
@@ -162,22 +217,21 @@ public static class TestTenants
         return document;
     }
 
-    private static async Task AssignAsync(Session session, Guid tenant, string sub, Guid profile)
+    private static async Task<Guid> CreateSystemAsync(IProfileRepository profiles, string key) =>
+        (
+            await profiles.CreateAsync(
+                Profile.SystemName(key),
+                key,
+                key == Profile.SystemKeys.Owner ? Permissions.All : [],
+                default
+            )
+        )!.Value;
+
+    private static async Task AssignAsync(IServiceProvider services, string sub, Guid profile)
     {
-        await session.ExecuteAsync(
-            """
-            INSERT INTO core.users (tenant_id, id, sub) VALUES ($1, $2, $3)
-            ON CONFLICT (tenant_id, sub) DO NOTHING
-            """,
-            tenant,
-            Guid.CreateVersion7(),
-            sub
-        );
-        await session.ExecuteAsync(
-            "INSERT INTO core.user_profiles SELECT $1, id, $3 FROM core.users WHERE sub = $2",
-            tenant,
-            sub,
-            profile
-        );
+        await services.GetRequiredService<IUserRepository>().SyncAsync(sub, null, null, default);
+        await services
+            .GetRequiredService<IProfileRepository>()
+            .AssignAsync(Guid.Parse(sub), profile, default);
     }
 }

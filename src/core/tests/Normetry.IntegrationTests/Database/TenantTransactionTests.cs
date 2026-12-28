@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Normetry.Application.Abstractions;
+using Normetry.Domain.Identity;
 using Normetry.Infrastructure.Persistence;
 using Npgsql;
 using Xunit;
@@ -198,23 +199,13 @@ public sealed class TenantTransactionTests
                 Guid.Parse(tenant)
             );
             Assert.Equal(
-                ["auditor Auditor false", "manager Manager false", "owner Owner true"],
-                await session.ColumnAsync<string>(
-                    """
-                    SELECT system_key || ' ' || name || ' ' || grants_all FROM core.profiles
-                    WHERE system_key IS NOT NULL ORDER BY system_key
-                    """
-                )
+                ["auditor Auditor", "manager Manager", "owner Owner"],
+                await session.ColumnAsync<string>(StoredProfiles.SystemNames)
             );
             Assert.Equal(
                 users,
                 await session.ColumnAsync<string>(
-                    """
-                    SELECT u.sub || ' ' || p.name FROM core.users u
-                    JOIN core.user_profiles up ON up.user_id = u.id
-                    JOIN core.profiles p ON p.id = up.profile_id
-                    WHERE u.sub = ANY($1) ORDER BY u.sub
-                    """,
+                    StoredProfiles.HeldBy,
                     (object)users.Select(user => user.Split(' ')[0]).ToArray()
                 )
             );
@@ -229,15 +220,9 @@ public sealed class TenantTransactionTests
             Guid.Parse(ApiFactory.TenantA)
         );
 
-        var granted = await session.ColumnAsync<string>(
-            """
-            SELECT p.system_key || ' ' || pp.permission FROM core.profiles p
-            JOIN core.profile_permissions pp ON pp.profile_id = p.id
-            WHERE p.system_key IS NOT NULL ORDER BY (p.system_key || ' ' || pp.permission) COLLATE "C"
-            """
-        );
+        var granted = await session.ColumnAsync<string>(StoredProfiles.SystemGrants);
 
-        // Owner has no rows: grants_all covers the whole catalog.
+        // Owner holds the whole catalog as rows: Lumen has no flag for it.
         Assert.Equal(
             [
                 "auditor chat.ask",
@@ -255,94 +240,10 @@ public sealed class TenantTransactionTests
                 "manager inspections.review",
                 "manager inspections.run",
                 "manager profiles.read",
+                .. Permissions.All.Order(StringComparer.Ordinal).Select(name => $"owner {name}"),
             ],
             granted
         );
-    }
-
-    [Fact]
-    public async Task The_demo_seed_gives_older_system_profiles_the_inspection_permissions_once()
-    {
-        // Bakery's Auditor as seeded before the inspection permissions existed, and Bistro's
-        // Manager after someone took inspections.run away in Settings.
-        var seed = db.Api.Services.GetServices<IHostedService>().OfType<DemoTenantSeed>().Single();
-        const string Granted = """
-            SELECT pp.permission FROM core.profile_permissions pp
-            JOIN core.profiles p ON p.id = pp.profile_id
-            WHERE p.system_key = $1 AND pp.permission LIKE 'inspections.%'
-            ORDER BY pp.permission COLLATE "C"
-            """;
-        const string Revoke = """
-            DELETE FROM core.profile_permissions pp USING core.profiles p
-            WHERE p.id = pp.profile_id AND p.system_key = $1 AND pp.permission LIKE $2
-            """;
-        var (bakery, bistro) = (Guid.Parse(ApiFactory.TenantB), Guid.Parse(ApiFactory.TenantA));
-        await using (
-            var session = await Session.BeginAsync(db.ConnectionString("app_core"), bakery)
-        )
-        {
-            await session.ExecuteAsync(Revoke, "auditor", "inspections.%");
-            await session.CommitAsync();
-        }
-        await using (
-            var session = await Session.BeginAsync(db.ConnectionString("app_core"), bistro)
-        )
-        {
-            await session.ExecuteAsync(Revoke, "manager", "inspections.run");
-            await session.CommitAsync();
-        }
-
-        try
-        {
-            await seed.StartAsync(Ct);
-            await seed.StartAsync(Ct);
-
-            await using (
-                var session = await Session.BeginAsync(db.ConnectionString("app_core"), bakery)
-            )
-            {
-                Assert.Equal(
-                    ["inspections.read"],
-                    await session.ColumnAsync<string>(Granted, "auditor")
-                );
-            }
-            await using (
-                var session = await Session.BeginAsync(db.ConnectionString("app_core"), bistro)
-            )
-            {
-                Assert.Equal(
-                    ["inspections.read", "inspections.review"],
-                    await session.ColumnAsync<string>(Granted, "manager")
-                );
-            }
-        }
-        finally
-        {
-            // Back to the defaults, for the tests that read the demo profiles.
-            foreach (
-                var (tenant, key, permission) in new[]
-                {
-                    (bistro, "manager", "inspections.run"),
-                    (bakery, "auditor", "inspections.read"),
-                }
-            )
-            {
-                await using var session = await Session.BeginAsync(
-                    db.ConnectionString("app_core"),
-                    tenant
-                );
-                await session.ExecuteAsync(
-                    """
-                    INSERT INTO core.profile_permissions
-                    SELECT tenant_id, id, $2 FROM core.profiles WHERE system_key = $1
-                    ON CONFLICT DO NOTHING
-                    """,
-                    key,
-                    permission
-                );
-                await session.CommitAsync();
-            }
-        }
     }
 
     [Fact]

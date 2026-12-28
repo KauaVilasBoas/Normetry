@@ -1,6 +1,5 @@
 using Normetry.BuildingBlocks.Cqrs;
 using Normetry.BuildingBlocks.Results;
-using Normetry.Domain.Identity;
 
 namespace Normetry.Application.Identity.UnassignProfile;
 
@@ -12,7 +11,7 @@ internal sealed class UnassignProfileHandler(IUserRepository users, IProfileRepo
         CancellationToken cancellationToken
     )
     {
-        if (!await users.ExistsAsync(request.UserId, cancellationToken))
+        if (await users.FindSubjectAsync(request.UserId, cancellationToken) is not { } subject)
         {
             return IdentityErrors.UserNotFound;
         }
@@ -20,22 +19,22 @@ internal sealed class UnassignProfileHandler(IUserRepository users, IProfileRepo
         {
             return IdentityErrors.ProfileNotFound;
         }
-        if (await IsLastOwnerAsync(profile, request.UserId, cancellationToken))
+        if (await IsLastOwnerAsync(profile, subject, cancellationToken))
         {
             return IdentityErrors.LastOwner;
         }
 
-        await users.UnassignAsync(request.UserId, request.ProfileId, cancellationToken);
+        await profiles.UnassignAsync(subject, request.ProfileId, cancellationToken);
         return Result.Success();
     }
 
     /// <summary>
-    /// The profile is Owner and <paramref name="userId"/> is its only holder, so removing it would
-    /// leave the tenant without one.
+    /// The profile is Owner and <paramref name="subject"/> is its only holder, so removing it
+    /// would leave the tenant without one.
     /// </summary>
     private async Task<bool> IsLastOwnerAsync(
-        Profile profile,
-        Guid userId,
+        ProfileResponse profile,
+        Guid subject,
         CancellationToken cancellationToken
     )
     {
@@ -44,9 +43,10 @@ internal sealed class UnassignProfileHandler(IUserRepository users, IProfileRepo
             return false;
         }
         // Owner removals run one at a time, and the holders are read after the lock: two Owners
-        // removing each other cannot both succeed.
+        // removing each other cannot both succeed. The first one's removal is already saved (Lumen
+        // commits on its own connection) when the second gets the lock.
         await profiles.LockAsync(profile.Id, cancellationToken);
-        return await users.ListHoldersAsync(profile.Id, cancellationToken) is [var only]
-            && only == userId;
+        return await profiles.ListHoldersAsync(profile.Id, cancellationToken) is [var only]
+            && only == subject;
     }
 }

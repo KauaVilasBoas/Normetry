@@ -224,19 +224,6 @@ namespace Normetry.Migrations.Schema
                         });
                 });
 
-            modelBuilder.Entity("Normetry.Domain.Identity.Permission", b =>
-                {
-                    b.Property<string>("Name")
-                        .HasMaxLength(100)
-                        .HasColumnType("character varying(100)")
-                        .HasColumnName("name");
-
-                    b.HasKey("Name")
-                        .HasName("pk_permissions");
-
-                    b.ToTable("permissions", "core");
-                });
-
             modelBuilder.Entity("Normetry.Domain.Identity.Profile", b =>
                 {
                     b.Property<Guid>("TenantId")
@@ -247,63 +234,27 @@ namespace Normetry.Migrations.Schema
                         .HasColumnType("uuid")
                         .HasColumnName("id");
 
-                    b.Property<bool>("GrantsAll")
-                        .HasColumnType("boolean")
-                        .HasColumnName("grants_all");
-
-                    b.Property<string>("Name")
-                        .IsRequired()
-                        .HasMaxLength(100)
-                        .HasColumnType("character varying(100)")
-                        .HasColumnName("name");
-
                     b.Property<string>("SystemKey")
                         .HasMaxLength(20)
                         .HasColumnType("character varying(20)")
                         .HasColumnName("system_key");
 
                     b.HasKey("TenantId", "Id")
-                        .HasName("pk_profiles");
+                        .HasName("pk_tenant_profiles");
 
-                    b.HasIndex("TenantId", "Name")
+                    b.HasIndex("Id")
                         .IsUnique()
-                        .HasDatabaseName("ix_profiles_tenant_id_name");
+                        .HasDatabaseName("ix_tenant_profiles_id");
 
                     b.HasIndex("TenantId", "SystemKey")
                         .IsUnique()
-                        .HasDatabaseName("ix_profiles_tenant_id_system_key")
+                        .HasDatabaseName("ix_tenant_profiles_tenant_id_system_key")
                         .HasFilter("system_key IS NOT NULL");
 
-                    b.ToTable("profiles", "core", t =>
+                    b.ToTable("tenant_profiles", "core", t =>
                         {
-                            t.HasCheckConstraint("ck_profiles_grants_all", "grants_all = (coalesce(system_key, '') = 'owner')");
-
-                            t.HasCheckConstraint("ck_profiles_system_key", "system_key IN ('owner', 'manager', 'auditor')");
+                            t.HasCheckConstraint("ck_tenant_profiles_system_key", "system_key IN ('owner', 'manager', 'auditor')");
                         });
-                });
-
-            modelBuilder.Entity("Normetry.Domain.Identity.ProfilePermission", b =>
-                {
-                    b.Property<Guid>("TenantId")
-                        .HasColumnType("uuid")
-                        .HasColumnName("tenant_id");
-
-                    b.Property<Guid>("ProfileId")
-                        .HasColumnType("uuid")
-                        .HasColumnName("profile_id");
-
-                    b.Property<string>("Permission")
-                        .HasMaxLength(100)
-                        .HasColumnType("character varying(100)")
-                        .HasColumnName("permission");
-
-                    b.HasKey("TenantId", "ProfileId", "Permission")
-                        .HasName("pk_profile_permissions");
-
-                    b.HasIndex("Permission")
-                        .HasDatabaseName("ix_profile_permissions_permission");
-
-                    b.ToTable("profile_permissions", "core");
                 });
 
             modelBuilder.Entity("Normetry.Domain.Identity.User", b =>
@@ -338,29 +289,6 @@ namespace Normetry.Migrations.Schema
                         .HasDatabaseName("ix_users_tenant_id_sub");
 
                     b.ToTable("users", "core");
-                });
-
-            modelBuilder.Entity("Normetry.Domain.Identity.UserProfile", b =>
-                {
-                    b.Property<Guid>("TenantId")
-                        .HasColumnType("uuid")
-                        .HasColumnName("tenant_id");
-
-                    b.Property<Guid>("UserId")
-                        .HasColumnType("uuid")
-                        .HasColumnName("user_id");
-
-                    b.Property<Guid>("ProfileId")
-                        .HasColumnType("uuid")
-                        .HasColumnName("profile_id");
-
-                    b.HasKey("TenantId", "UserId", "ProfileId")
-                        .HasName("pk_user_profiles");
-
-                    b.HasIndex("TenantId", "ProfileId")
-                        .HasDatabaseName("ix_user_profiles_tenant_id_profile_id");
-
-                    b.ToTable("user_profiles", "core");
                 });
 
             modelBuilder.Entity("Normetry.Domain.Inspections.ActionItem", b =>
@@ -900,24 +828,7 @@ namespace Normetry.Migrations.Schema
                         .HasForeignKey("TenantId")
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired()
-                        .HasConstraintName("fk_profiles_tenants_tenant_id");
-                });
-
-            modelBuilder.Entity("Normetry.Domain.Identity.ProfilePermission", b =>
-                {
-                    b.HasOne("Normetry.Domain.Identity.Permission", null)
-                        .WithMany()
-                        .HasForeignKey("Permission")
-                        .OnDelete(DeleteBehavior.Restrict)
-                        .IsRequired()
-                        .HasConstraintName("fk_profile_permissions_permissions_permission");
-
-                    b.HasOne("Normetry.Domain.Identity.Profile", null)
-                        .WithMany("GrantedPermissions")
-                        .HasForeignKey("TenantId", "ProfileId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired()
-                        .HasConstraintName("fk_profile_permissions_profiles_tenant_id_profile_id");
+                        .HasConstraintName("fk_tenant_profiles_tenants_tenant_id");
                 });
 
             modelBuilder.Entity("Normetry.Domain.Identity.User", b =>
@@ -928,23 +839,6 @@ namespace Normetry.Migrations.Schema
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired()
                         .HasConstraintName("fk_users_tenants_tenant_id");
-                });
-
-            modelBuilder.Entity("Normetry.Domain.Identity.UserProfile", b =>
-                {
-                    b.HasOne("Normetry.Domain.Identity.Profile", null)
-                        .WithMany()
-                        .HasForeignKey("TenantId", "ProfileId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired()
-                        .HasConstraintName("fk_user_profiles_profiles_tenant_id_profile_id");
-
-                    b.HasOne("Normetry.Domain.Identity.User", null)
-                        .WithMany("Profiles")
-                        .HasForeignKey("TenantId", "UserId")
-                        .OnDelete(DeleteBehavior.Cascade)
-                        .IsRequired()
-                        .HasConstraintName("fk_user_profiles_users_tenant_id_user_id");
                 });
 
             modelBuilder.Entity("Normetry.Domain.Inspections.ActionItem", b =>
@@ -1033,16 +927,6 @@ namespace Normetry.Migrations.Schema
             modelBuilder.Entity("Normetry.Domain.Documents.Document", b =>
                 {
                     b.Navigation("Versions");
-                });
-
-            modelBuilder.Entity("Normetry.Domain.Identity.Profile", b =>
-                {
-                    b.Navigation("GrantedPermissions");
-                });
-
-            modelBuilder.Entity("Normetry.Domain.Identity.User", b =>
-                {
-                    b.Navigation("Profiles");
                 });
 
             modelBuilder.Entity("Normetry.Domain.Inspections.Finding", b =>

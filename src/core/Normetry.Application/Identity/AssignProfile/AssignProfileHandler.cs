@@ -11,7 +11,8 @@ internal sealed class AssignProfileHandler(IUserRepository users, IProfileReposi
         CancellationToken cancellationToken
     )
     {
-        if (!await users.ExistsAsync(request.UserId, cancellationToken))
+        // Only a user of this tenant, and only a profile this tenant owns.
+        if (await users.FindSubjectAsync(request.UserId, cancellationToken) is not { } subject)
         {
             return IdentityErrors.UserNotFound;
         }
@@ -20,7 +21,7 @@ internal sealed class AssignProfileHandler(IUserRepository users, IProfileReposi
             return IdentityErrors.ProfileNotFound;
         }
 
-        await users.AssignAsync(request.UserId, request.ProfileId, cancellationToken);
+        await profiles.AssignAsync(subject, request.ProfileId, cancellationToken);
         return Result.Success();
     }
 }

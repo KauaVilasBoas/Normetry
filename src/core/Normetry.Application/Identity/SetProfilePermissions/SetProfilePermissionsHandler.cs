@@ -1,5 +1,6 @@
 using Normetry.BuildingBlocks.Cqrs;
 using Normetry.BuildingBlocks.Results;
+using Normetry.Domain.Identity;
 
 namespace Normetry.Application.Identity.SetProfilePermissions;
 
@@ -11,10 +12,11 @@ internal sealed class SetProfilePermissionsHandler(IProfileRepository profiles)
         CancellationToken cancellationToken
     )
     {
-        // Locked before it is read, so two concurrent saves apply one after the other instead of
-        // both adding the same rows.
-        await profiles.LockAsync(request.Id, cancellationToken);
-        if (await profiles.GetAsync(request.Id, cancellationToken) is not { } profile)
+        // Locked before it is read, so two concurrent saves apply one after the other.
+        if (
+            !await profiles.LockAsync(request.Id, cancellationToken)
+            || await profiles.GetAsync(request.Id, cancellationToken) is not { } profile
+        )
         {
             return IdentityErrors.ProfileNotFound;
         }
@@ -23,7 +25,8 @@ internal sealed class SetProfilePermissionsHandler(IProfileRepository profiles)
             return IdentityErrors.OwnerLocked;
         }
 
-        profile.SetPermissions(request.Permissions);
-        return ProfileResponse.From(profile, []);
+        var permissions = Profile.WithImpliedReads(request.Permissions);
+        await profiles.SetPermissionsAsync(profile.Id, permissions, cancellationToken);
+        return profile with { Permissions = [.. permissions.Order(StringComparer.Ordinal)] };
     }
 }

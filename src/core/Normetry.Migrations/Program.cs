@@ -8,3 +8,7 @@ var connectionString = Environment.GetEnvironmentVariable(CoreMigrator.Connectio
     );
 
 await CoreMigrator.RunAsync(connectionString, Console.Out, CancellationToken.None);
+
+// Lumen.Modularity brings the ASP.NET Core framework reference, whose generator would make this
+// class public and clash with the API's Program wherever both are referenced (the tests).
+internal partial class Program;

@@ -22,13 +22,9 @@ public sealed class CoreDbContext(DbContextOptions<CoreDbContext> options) : DbC
 
     public DbSet<ChatMessageCount> ChatMessageCounts => Set<ChatMessageCount>();
 
-    public DbSet<Permission> Permissions => Set<Permission>();
-
     public DbSet<Profile> Profiles => Set<Profile>();
 
     public DbSet<User> Users => Set<User>();
-
-    public DbSet<UserProfile> UserProfiles => Set<UserProfile>();
 
     public DbSet<Document> Documents => Set<Document>();
 

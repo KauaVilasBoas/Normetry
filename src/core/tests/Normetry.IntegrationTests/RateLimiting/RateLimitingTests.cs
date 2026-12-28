@@ -37,9 +37,9 @@ public sealed class RateLimitingTests
     {
         await using var api = Api(("RateLimiting:GlobalPerMinute", "2"));
         var (tenant, other) = (await NewTenantAsync(), await NewTenantAsync());
-        using var user = Client(api, tenant, "user-1");
-        using var sameTenantOtherUser = Client(api, tenant, "user-2");
-        using var sameSubOtherTenant = Client(api, other, "user-1");
+        using var user = Client(api, tenant, User1);
+        using var sameTenantOtherUser = Client(api, tenant, User2);
+        using var sameSubOtherTenant = Client(api, other, User1);
 
         for (var sent = 0; sent < 2; sent++)
         {
@@ -168,11 +168,15 @@ public sealed class RateLimitingTests
             }
         });
 
-    private Task<Guid> NewTenantAsync() => TestTenants.CreateAsync(db, null, "user-1", "user-2");
+    // A user who holds a profile needs a sub that is a UUID (ADR 016).
+    private const string User1 = "aaaaaaaa-0000-4000-8000-000000000001";
+    private const string User2 = "aaaaaaaa-0000-4000-8000-000000000002";
+
+    private Task<Guid> NewTenantAsync() => TestTenants.CreateAsync(db, null, User1, User2);
 
     private static HttpClient Client(
         WebApplicationFactory<Program> api,
         Guid tenant,
-        string user = "user-1"
+        string user = User1
     ) => api.CreateClient(ApiFactory.CreateToken(tenant.ToString(), user));
 }

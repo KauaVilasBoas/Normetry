@@ -1,15 +1,13 @@
 namespace Normetry.Domain.Identity;
 
 /// <summary>
-/// The permission catalog, fixed in code as <c>area.action</c>. A data migration inserts the same
-/// names into <c>core.permissions</c>, and a test checks that both agree. The Owner profile holds
-/// every permission through <see cref="Profile.GrantsAll"/>, so a new one reaches it with no data
-/// change; the tenant grants it to its other profiles.
+/// The permission catalog, fixed in code as <c>area.action</c>. A data migration seeds the same
+/// names as Lumen.Authorization permissions (ADR 016), one group per area, and a test checks
+/// that both agree. The Owner profile holds every permission: a startup step gives it the ones a
+/// new migration adds; the tenant grants them to its other profiles.
 /// </summary>
 public static class Permissions
 {
-    public const int NameMaxLength = 100;
-
     private const char AreaSeparator = '.';
     private const string ReadAction = "read";
 
@@ -91,12 +89,4 @@ public static class Permissions
     /// It may be outside the catalog.
     /// </summary>
     public static string ReadOf(string name) => $"{AreaOf(name)}{AreaSeparator}{ReadAction}";
-}
-
-/// <summary>A row of the catalog in <c>core.permissions</c>. The names are in <see cref="Permissions"/>.</summary>
-public sealed class Permission
-{
-    private Permission(string name) => Name = name;
-
-    public string Name { get; private set; }
 }

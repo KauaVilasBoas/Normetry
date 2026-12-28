@@ -1,3 +1,6 @@
+using Lumen.Authorization;
+using Lumen.Authorization.AspNetCore;
+using Lumen.Authorization.Contracts;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.IdentityModel.Tokens;
@@ -30,7 +33,8 @@ internal static class AuthSetup
     /// JWT bearer authentication against the Keycloak realm. Only <c>Authority</c> and
     /// <c>ValidAudiences</c> come from <c>Authentication:Schemes:Bearer</c> (appsettings.json,
     /// overridable by environment variables); everything else is set here. Authorization is by
-    /// permissions stored in the core database (ADR 012): realm roles authorize nothing.
+    /// permissions of profiles stored by Lumen.Authorization (ADR 012, ADR 016): realm roles
+    /// authorize nothing.
     /// </summary>
     public static WebApplicationBuilder AddAuth(this WebApplicationBuilder builder)
     {
@@ -178,11 +182,24 @@ internal static class AuthSetup
         });
     }
 
-    /// <summary>[HasPermission] policies, checked against the caller's profiles on every request.</summary>
+    /// <summary>
+    /// [HasPermission] policies, answered by Lumen.Authorization (ADR 016) for the token's
+    /// <c>sub</c> in the token's tenant, plus Lumen's own handler for <c>[RequirePermission]</c>,
+    /// which the MCP tools carry. Lumen's policy provider is not registered: it would replace
+    /// <see cref="PermissionPolicyProvider"/>, which wraps it instead.
+    /// </summary>
     private static void AddPermissionAuthorization(IServiceCollection services)
     {
         services.AddSingleton<IAuthorizationPolicyProvider, PermissionPolicyProvider>();
         services.AddScoped<IAuthorizationHandler, PermissionHandler>();
+        services.AddScoped<IAuthorizationHandler, PermissionAuthorizationHandler>();
+        services.AddSingleton<IUserIdAccessor, ClaimsUserIdAccessor>();
+        services.AddSingleton<ITenantScopeAccessor, TokenTenantScope>();
+        // MapInboundClaims is off, so the user id is in "sub". After every Configure: the store's
+        // own registration (AddInfrastructure) sets this option too.
+        services.PostConfigure<LumenAuthorizationOptions>(options =>
+            options.UserIdClaimType = JwtClaimNames.Subject
+        );
         services.AddSingleton<
             Microsoft.AspNetCore.Authorization.IAuthorizationMiddlewareResultHandler,
             PermissionDeniedResultHandler

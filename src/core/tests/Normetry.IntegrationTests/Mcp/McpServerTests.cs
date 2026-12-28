@@ -239,17 +239,12 @@ public sealed class McpServerTests : IAsyncDisposable
         await using var client = await ConnectAsync(api, Token(target.Tenant, sub));
         Assert.Equal([target.Establishment], await EstablishmentIdsAsync(client));
 
-        await using (
-            var session = await Session.BeginAsync(db.ConnectionString("app_core"), target.Tenant)
-        )
-        {
-            await session.ExecuteAsync(
-                "DELETE FROM core.profile_permissions WHERE profile_id = $1 AND permission = $2",
-                profile,
-                Permissions.Mcp.ListEstablishments
-            );
-            await session.CommitAsync();
-        }
+        await TestTenants.SetPermissionsAsync(
+            api,
+            target.Tenant,
+            profile,
+            Permissions.Establishments.Read
+        );
 
         Assert.Empty(await client.ListToolsAsync(cancellationToken: Ct));
         await Assert.ThrowsAnyAsync<McpException>(() =>
@@ -411,23 +406,6 @@ public sealed class McpServerTests : IAsyncDisposable
     }
 
     [Fact]
-    public async Task A_request_loads_the_callers_permissions_once()
-    {
-        var target = await TestTenants.NewTargetAsync(db, indexed: false);
-        await using var client = await ConnectAsync(api, Token(target.Tenant, target.Owner));
-        int Loads() =>
-            logs.Lines.Count(line => line.Contains("GetCurrentUserPermissionsQuery handled"));
-
-        var before = Loads();
-        await client.ListToolsAsync(cancellationToken: Ct);
-        var afterList = Loads();
-        await client.CallToolAsync(ListEstablishments, cancellationToken: Ct);
-
-        Assert.Equal(1, afterList - before);
-        Assert.Equal(1, Loads() - afterList);
-    }
-
-    [Fact]
     public async Task Every_call_leaves_one_audit_line_and_no_argument_or_result_anywhere()
     {
         var target = await TestTenants.NewTargetAsync(db, indexed: false);
@@ -480,24 +458,27 @@ public sealed class McpServerTests : IAsyncDisposable
     }
 
     [Fact]
-    public async Task Asked_about_anyone_but_the_requests_caller_the_permission_service_grants_nothing()
+    public async Task Lumen_grants_only_in_the_scope_it_is_asked_about_and_the_scope_is_the_tokens_tenant()
     {
+        // Lumen's service answers for whatever user and scope it is given: what keeps a tenant's
+        // grants in that tenant is that every assignment carries its tenant as the scope, and
+        // that the handlers take the scope from the validated token and nowhere else.
         var target = await TestTenants.NewTargetAsync(db, indexed: false);
+        var owner = Guid.Parse(target.Owner);
         await using var scope = api.Services.CreateAsyncScope();
         var permissions = scope.ServiceProvider.GetRequiredService<IUserPermissionService>();
 
-        // No request: nobody to answer for, even for a real Owner and tenant.
-        Assert.Empty(
-            await permissions.GetPermissionsAsync(Guid.Parse(target.Owner), target.Tenant, Ct)
-        );
-        Assert.False(
+        Assert.True(
             await permissions.HasPermissionAsync(
-                Guid.Parse(target.Owner),
+                owner,
                 Permissions.Mcp.ListEstablishments,
                 target.Tenant,
                 Ct
             )
         );
+        Assert.Empty(await permissions.GetPermissionsAsync(owner, Guid.NewGuid(), Ct));
+        Assert.Empty(await permissions.GetPermissionsAsync(owner, null, Ct));
+        // No request, no scope: a check then finds nothing.
         Assert.Null(
             scope.ServiceProvider.GetRequiredService<ITenantScopeAccessor>().GetCurrentScopeId()
         );

@@ -10,5 +10,13 @@ internal sealed class ListProfilesHandler(IProfileRepository profiles)
         ListProfilesQuery request,
         CancellationToken cancellationToken
     ) =>
-        Result<IReadOnlyList<ProfileListItem>>.Success(await profiles.ListAsync(cancellationToken));
+        (await profiles.ListAsync(cancellationToken))
+            .Select(profile => new ProfileListItem(
+                profile.Id,
+                profile.Name,
+                profile.SystemKey,
+                profile.GrantsAll,
+                profile.Permissions.Count
+            ))
+            .ToArray();
 }

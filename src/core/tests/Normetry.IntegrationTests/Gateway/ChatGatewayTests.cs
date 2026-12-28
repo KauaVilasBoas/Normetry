@@ -335,11 +335,11 @@ public sealed class ChatGatewayTests : IAsyncLifetime
             await TestTenants.CreateEstablishmentAsync(db, tenantA),
             await TestTenants.CreateEstablishmentAsync(db, tenantB)
         );
-        using var user = Client(tenantA, "user-1");
+        using var user = Client(tenantA, User1);
         await ExhaustAsync(user, establishmentA);
 
-        using var sameTenantOtherUser = Client(tenantA, "user-2");
-        using var sameUserOtherTenant = Client(tenantB, "user-1");
+        using var sameTenantOtherUser = Client(tenantA, User2);
+        using var sameUserOtherTenant = Client(tenantB, User1);
         using var other = await SendMessageAsync(sameTenantOtherUser, establishmentA);
         using var elsewhere = await SendMessageAsync(sameUserOtherTenant, establishmentB);
 
@@ -399,9 +399,13 @@ public sealed class ChatGatewayTests : IAsyncLifetime
         Assert.Equal(new Quota(DemoLimit, DemoLimit - 1, resetsAt), after);
     }
 
+    // A user who holds a profile needs a sub that is a UUID (ADR 016).
+    private const string User1 = "aaaaaaaa-0000-4000-8000-000000000001";
+    private const string User2 = "aaaaaaaa-0000-4000-8000-000000000002";
+
     // Every user these tests sign in as is an Owner, so chat.ask is never what is tested here.
     private Task<Guid> NewTenantAsync(Guid? id = null) =>
-        TestTenants.CreateAsync(db, id, ApiFactory.UserId, "user-1", "user-2");
+        TestTenants.CreateAsync(db, id, ApiFactory.UserId, User1, User2);
 
     private HttpClient Client(Guid tenant, string user = ApiFactory.UserId) =>
         Api.CreateClient(

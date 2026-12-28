@@ -14,9 +14,15 @@ data migration can fill a table that an earlier schema migration created.
 - Migrations run as `core_owner`, and `FORCE ROW LEVEL SECURITY` binds the owner too. With no
   policy for `core_owner`, a data migration cannot write tenant-owned tables such as
   `core.tenants` or `core.establishments`. Reference data goes only in tables without RLS.
+- The migration step applies Lumen.Authorization's own migrations (schema `Lumen`) before these,
+  so a migration here can grant on Lumen's tables and seed its catalog. `dotnet ef database
+  update` does not apply them: run the migration step (`CoreMigrator`) instead.
 
-- `InsertPermissionCatalog`: the permission catalog (`core.permissions`, global, no RLS). A new
-  permission is a new data migration; Owner gets it through `grants_all` with no other change.
-- `AddInspectionPermissions`: `inspections.read`, `inspections.run` and `inspections.review`.
-- `AddMcpPermissions`: `mcp.list_establishments`, the first MCP tool permission. It is granted to
-  no profile; Owner holds it through `grants_all`.
+- `InsertPermissionCatalog`, `AddInspectionPermissions`, `AddMcpPermissions`: the catalog the
+  core kept in `core.permissions` until ADR 016. The `StoreProfilesInLumen` schema migration drops
+  that table; they stay in the history.
+- `SeedLumenPermissionCatalog`: the permission catalog as Lumen.Authorization permissions
+  (`"Lumen"."Permission"`, global, no RLS), one Lumen group per area, written with the library's
+  `SeedLumenPermissionGroup` and `SeedLumenPermission`. A new permission is a new data migration
+  with the same helpers. The API's startup step then gives it to every tenant's Owner; no other
+  profile holds it until an administrator grants it.

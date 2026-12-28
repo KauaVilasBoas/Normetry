@@ -52,7 +52,7 @@ public sealed class InspectionPersistenceTests
     {
         var tenant = await TestTenants.CreateAsync(db);
         var establishment = await TestTenants.CreateEstablishmentAsync(db, tenant);
-        await TestTenants.GrantAsync(db, tenant, "reviewer");
+        await TestTenants.AddUserAsync(db, tenant, "reviewer");
         await using var session = await Session.BeginAsync(db.ConnectionString("app_core"), tenant);
         var reviewer = await session.ScalarAsync<Guid>(
             "SELECT id FROM core.users WHERE sub = 'reviewer'"

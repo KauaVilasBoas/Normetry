@@ -81,28 +81,30 @@ public sealed class ProfileManagementTests
     [InlineData("rename")]
     public async Task A_name_taken_by_a_concurrent_request_is_a_409_not_a_500(string change)
     {
-        var (tenant, owner) = await NewTenantAsync();
-        var renamed = change == "rename" ? await CreateAsync(owner, "Kitchen") : Guid.Empty;
+        var (_, owner) = await NewTenantAsync();
+        var (kitchen, lounge) =
+            change == "rename"
+                ? (await CreateAsync(owner, "Kitchen"), await CreateAsync(owner, "Lounge"))
+                : (Guid.Empty, Guid.Empty);
 
-        // Another request has inserted the name but not committed yet: the API's own check cannot
-        // see it, and its insert waits on the unique index until that request commits.
-        await using var concurrent = await Session.BeginAsync(
-            db.ConnectionString("app_core"),
-            tenant
-        );
-        await concurrent.ExecuteAsync(
-            "INSERT INTO core.profiles (tenant_id, id, name, grants_all) VALUES ($1, $2, 'Bar', false)",
-            tenant,
-            Guid.CreateVersion7()
-        );
-        var request =
+        // Neither request's own check can see the other's name before it is saved: a tenant's
+        // creates and renames run one at a time, so the second finds the name taken.
+        Task<HttpResponseMessage>[] requests =
             change == "create"
-                ? owner.PostAsJsonAsync("/profiles", new { name = "Bar" }, Ct)
-                : PatchAsync(owner, renamed, "Bar");
-        await Task.Delay(500, Ct);
-        await concurrent.CommitAsync();
+                ?
+                [
+                    owner.PostAsJsonAsync("/profiles", new { name = "Bar" }, Ct),
+                    owner.PostAsJsonAsync("/profiles", new { name = "Bar" }, Ct),
+                ]
+                : [PatchAsync(owner, kitchen, "Bar"), PatchAsync(owner, lounge, "Bar")];
+        var responses = await Task.WhenAll(requests);
 
-        await AssertProblemAsync(await request, HttpStatusCode.Conflict, "profile.name_taken");
+        await AssertProblemAsync(
+            responses.Single(response => !response.IsSuccessStatusCode),
+            HttpStatusCode.Conflict,
+            "profile.name_taken"
+        );
+        Assert.Equal(1, (await ProfilesAsync(owner)).Count(profile => profile.Name == "Bar"));
     }
 
     [Fact]
@@ -377,13 +379,7 @@ public sealed class ProfileManagementTests
             responses.Select(response => response.StatusCode).Order()
         );
         await using var session = await Session.BeginAsync(db.ConnectionString("app_core"), tenant);
-        Assert.Equal(
-            1L,
-            await session.ScalarAsync<long>(
-                "SELECT count(*) FROM core.user_profiles WHERE profile_id = $1",
-                ownerProfile
-            )
-        );
+        Assert.Equal(1L, await session.ScalarAsync<long>(StoredProfiles.HolderCount, ownerProfile));
     }
 
     [Fact]

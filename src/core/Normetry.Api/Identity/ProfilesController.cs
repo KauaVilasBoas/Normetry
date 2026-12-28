@@ -12,7 +12,8 @@ using Normetry.Domain.Identity;
 namespace Normetry.Api.Identity;
 
 /// <summary>
-/// The tenant's profiles. Another tenant's id answers 404 like an unknown one: RLS hides the row.
+/// The tenant's profiles. Another tenant's id answers 404 like an unknown one: the tenant has no
+/// row for it in <c>core.tenant_profiles</c> (ADR 016), and RLS hides the other tenant's.
 /// </summary>
 [ApiController]
 [Route("profiles")]

@@ -5,7 +5,7 @@ namespace Normetry.IntegrationTests.Database;
 
 /// <summary>
 /// RLS on core.tenants, core.establishments, core.chat_message_counts, the identity tables
-/// (profiles, profile_permissions, users, user_profiles), the messaging tables
+/// (tenant_profiles, users), the messaging tables
 /// (outbox_messages, inbox_messages, outbox_tenants), the document tables (documents,
 /// document_versions) and the inspection tables (inspections, findings, action_items,
 /// inspection_counts), in plain SQL as app_core (the rls-table skill), plus core_dispatcher's
@@ -308,18 +308,11 @@ public sealed class RowLevelSecurityTests
     }
 
     /// <summary>
-    /// The identity rows of one tenant: a profile granting chat.ask held by a user, and a second
-    /// profile nobody holds.
+    /// The identity rows of one tenant: a user, and the tenant's claim on a profile
+    /// (<c>core.tenant_profiles</c>; the profile itself is in Lumen's tables, which have no RLS,
+    /// so what a tenant can reach there is tested through the API in <c>ProfileIsolationTests</c>).
     /// </summary>
-    private sealed record Identity(Guid Tenant, Guid Profile, Guid SpareProfile, Guid User);
-
-    private static readonly string[] IdentityTables =
-    [
-        "profiles",
-        "profile_permissions",
-        "users",
-        "user_profiles",
-    ];
+    private sealed record Identity(Guid Tenant, Guid Profile, Guid User);
 
     /// <summary>Two new tenants with their identity rows, written by app_core.</summary>
     private async Task<(Identity A, Identity B)> SeedIdentityAsync()
@@ -328,24 +321,10 @@ public sealed class RowLevelSecurityTests
         var identities = new List<Identity>();
         foreach (var tenant in new[] { tenantA, tenantB })
         {
-            var identity = new Identity(
-                tenant,
-                Guid.CreateVersion7(),
-                Guid.CreateVersion7(),
-                Guid.CreateVersion7()
-            );
+            var identity = new Identity(tenant, Guid.CreateVersion7(), Guid.CreateVersion7());
             await using var session = await Session.BeginAsync(AppCore, tenant);
             await session.ExecuteAsync(
-                """
-                INSERT INTO core.profiles (tenant_id, id, name, grants_all)
-                VALUES ($1, $2, 'Kitchen', false), ($1, $3, 'Spare', false)
-                """,
-                tenant,
-                identity.Profile,
-                identity.SpareProfile
-            );
-            await session.ExecuteAsync(
-                "INSERT INTO core.profile_permissions VALUES ($1, $2, 'chat.ask')",
+                "INSERT INTO core.tenant_profiles (tenant_id, id) VALUES ($1, $2)",
                 tenant,
                 identity.Profile
             );
@@ -353,12 +332,6 @@ public sealed class RowLevelSecurityTests
                 "INSERT INTO core.users (tenant_id, id, sub) VALUES ($1, $2, 'user')",
                 tenant,
                 identity.User
-            );
-            await session.ExecuteAsync(
-                "INSERT INTO core.user_profiles VALUES ($1, $2, $3)",
-                tenant,
-                identity.User,
-                identity.Profile
             );
             await session.CommitAsync();
             identities.Add(identity);
@@ -373,29 +346,19 @@ public sealed class RowLevelSecurityTests
     ) =>
         table switch
         {
-            "profiles" => (
-                "INSERT INTO core.profiles (tenant_id, id, name, grants_all) VALUES ($1, $2, 'New', false)",
-                [target.Tenant, Guid.CreateVersion7()]
-            ),
-            "profile_permissions" => (
-                "INSERT INTO core.profile_permissions VALUES ($1, $2, 'profiles.read')",
-                [target.Tenant, target.Profile]
-            ),
-            "users" => (
-                "INSERT INTO core.users (tenant_id, id, sub) VALUES ($1, $2, 'new')",
+            "tenant_profiles" => (
+                "INSERT INTO core.tenant_profiles (tenant_id, id) VALUES ($1, $2)",
                 [target.Tenant, Guid.CreateVersion7()]
             ),
             _ => (
-                "INSERT INTO core.user_profiles VALUES ($1, $2, $3)",
-                [target.Tenant, target.User, target.SpareProfile]
+                "INSERT INTO core.users (tenant_id, id, sub) VALUES ($1, $2, 'new')",
+                [target.Tenant, Guid.CreateVersion7()]
             ),
         };
 
     [Theory]
-    [InlineData("profiles")]
-    [InlineData("profile_permissions")]
+    [InlineData("tenant_profiles")]
     [InlineData("users")]
-    [InlineData("user_profiles")]
     public async Task Each_tenant_reads_only_its_own_identity_rows(string table)
     {
         var (a, b) = await SeedIdentityAsync();
@@ -413,44 +376,40 @@ public sealed class RowLevelSecurityTests
     }
 
     [Theory]
-    [InlineData("UPDATE core.profiles SET name = 'Taken' WHERE tenant_id = $1")]
     [InlineData("UPDATE core.users SET display_name = 'Taken' WHERE tenant_id = $1")]
-    [InlineData("DELETE FROM core.profiles WHERE tenant_id = $1")]
-    [InlineData("DELETE FROM core.profile_permissions WHERE tenant_id = $1")]
-    [InlineData("DELETE FROM core.user_profiles WHERE tenant_id = $1")]
-    public async Task A_tenant_cannot_update_or_delete_another_tenants_identity_rows(string sql)
+    [InlineData("DELETE FROM core.tenant_profiles WHERE tenant_id = $1")]
+    [InlineData("SELECT FROM core.tenant_profiles WHERE tenant_id = $1 FOR UPDATE")]
+    public async Task A_tenant_cannot_update_delete_or_lock_another_tenants_identity_rows(
+        string sql
+    )
     {
         var (a, b) = await SeedIdentityAsync();
 
         await using (var session = await Session.BeginAsync(AppCore, b.Tenant))
         {
-            Assert.Equal(0, await session.ExecuteAsync(sql, a.Tenant));
+            Assert.True(await session.ExecuteAsync(sql, a.Tenant) <= 0);
             await session.CommitAsync();
         }
 
         await using var sessionA = await Session.BeginAsync(AppCore, a.Tenant);
         Assert.Equal(
-            ("Kitchen", (string?)null, 1L, 1L),
+            ((string?)null, 1L),
             (
-                await sessionA.ScalarAsync<string>(
-                    "SELECT name FROM core.profiles WHERE id = $1",
-                    a.Profile
-                ),
                 await sessionA.ScalarAsync<object>(
                     "SELECT display_name FROM core.users WHERE id = $1",
                     a.User
                 ) as string,
-                await sessionA.ScalarAsync<long>("SELECT count(*) FROM core.profile_permissions"),
-                await sessionA.ScalarAsync<long>("SELECT count(*) FROM core.user_profiles")
+                await sessionA.ScalarAsync<long>(
+                    "SELECT count(*) FROM core.tenant_profiles WHERE id = $1",
+                    a.Profile
+                )
             )
         );
     }
 
     [Theory]
-    [InlineData("profiles")]
-    [InlineData("profile_permissions")]
+    [InlineData("tenant_profiles")]
     [InlineData("users")]
-    [InlineData("user_profiles")]
     public async Task A_tenant_cannot_insert_identity_rows_into_another_tenant(string table)
     {
         var (a, b) = await SeedIdentityAsync();
@@ -461,10 +420,8 @@ public sealed class RowLevelSecurityTests
     }
 
     [Theory]
-    [InlineData("profiles")]
-    [InlineData("profile_permissions")]
+    [InlineData("tenant_profiles")]
     [InlineData("users")]
-    [InlineData("user_profiles")]
     public async Task Without_a_tenant_no_identity_row_is_visible_and_inserts_fail(string table)
     {
         var (a, b) = await SeedIdentityAsync();
@@ -486,7 +443,7 @@ public sealed class RowLevelSecurityTests
     }
 
     [Theory]
-    [InlineData("profiles")]
+    [InlineData("tenant_profiles")]
     [InlineData("users")]
     public async Task A_tenant_cannot_move_identity_rows_into_another_tenant(string table)
     {
@@ -501,64 +458,26 @@ public sealed class RowLevelSecurityTests
     }
 
     [Fact]
-    public async Task Deleting_a_profile_never_reaches_another_tenants_rows_with_the_same_id()
+    public async Task A_tenant_cannot_claim_a_profile_another_tenant_owns()
     {
-        // The key is (tenant_id, id), so two tenants may hold the same profile id. The cascade
-        // runs without RLS; the composite foreign keys keep it inside one tenant.
+        // RLS accepts the row (its tenant is the session's) and hides the other tenant's claim
+        // from any check the session could run; the unique index on the profile id sees it.
         var (a, b) = await SeedIdentityAsync();
-        var shared = Guid.CreateVersion7();
-        foreach (var identity in new[] { a, b })
-        {
-            await using var session = await Session.BeginAsync(AppCore, identity.Tenant);
-            await session.ExecuteAsync(
-                "INSERT INTO core.profiles (tenant_id, id, name, grants_all) VALUES ($1, $2, 'Shared', false)",
-                identity.Tenant,
-                shared
-            );
-            await session.ExecuteAsync(
-                "INSERT INTO core.profile_permissions VALUES ($1, $2, 'chat.ask')",
-                identity.Tenant,
-                shared
-            );
-            await session.ExecuteAsync(
-                "INSERT INTO core.user_profiles VALUES ($1, $2, $3)",
-                identity.Tenant,
-                identity.User,
-                shared
-            );
-            await session.CommitAsync();
-        }
 
-        await using (var session = await Session.BeginAsync(AppCore, a.Tenant))
-        {
-            Assert.Equal(
-                1,
-                await session.ExecuteAsync("DELETE FROM core.profiles WHERE id = $1", shared)
-            );
-            await session.CommitAsync();
-        }
-
-        await using var sessionB = await Session.BeginAsync(AppCore, b.Tenant);
-        Assert.Equal(
-            (1L, 1L),
-            (
-                await sessionB.ScalarAsync<long>(
-                    "SELECT count(*) FROM core.profile_permissions WHERE profile_id = $1",
-                    shared
-                ),
-                await sessionB.ScalarAsync<long>(
-                    "SELECT count(*) FROM core.user_profiles WHERE profile_id = $1",
-                    shared
-                )
+        await using var session = await Session.BeginAsync(AppCore, b.Tenant);
+        var error = await Assert.ThrowsAsync<Npgsql.PostgresException>(() =>
+            session.ExecuteAsync(
+                "INSERT INTO core.tenant_profiles (tenant_id, id) VALUES ($1, $2)",
+                b.Tenant,
+                a.Profile
             )
         );
+        Assert.Equal("23505", error.SqlState); // unique_violation
     }
 
     [Theory]
-    [InlineData("profiles")]
-    [InlineData("profile_permissions")]
+    [InlineData("tenant_profiles")]
     [InlineData("users")]
-    [InlineData("user_profiles")]
     public async Task The_owner_sees_and_writes_no_identity_rows_even_with_a_tenant_set(
         string table
     )
@@ -575,35 +494,6 @@ public sealed class RowLevelSecurityTests
         await using (var session = await Session.BeginAsync(owner, a.Tenant))
         {
             await session.AssertDeniedAsync(sql, parameters);
-        }
-    }
-
-    [Fact]
-    public async Task A_link_cannot_join_rows_of_two_tenants()
-    {
-        // Row-level security accepts these rows (their tenant is the session's), but the composite
-        // foreign keys find no profile with that id in this tenant.
-        var (a, b) = await SeedIdentityAsync();
-
-        foreach (
-            var (sql, parameters) in new (string, object[])[]
-            {
-                (
-                    "INSERT INTO core.user_profiles VALUES ($1, $2, $3)",
-                    [a.Tenant, a.User, b.Profile]
-                ),
-                (
-                    "INSERT INTO core.profile_permissions VALUES ($1, $2, 'profiles.read')",
-                    [a.Tenant, b.Profile]
-                ),
-            }
-        )
-        {
-            await using var session = await Session.BeginAsync(AppCore, a.Tenant);
-            var error = await Assert.ThrowsAsync<Npgsql.PostgresException>(() =>
-                session.ExecuteAsync(sql, parameters)
-            );
-            Assert.Equal("23503", error.SqlState); // foreign_key_violation
         }
     }
 

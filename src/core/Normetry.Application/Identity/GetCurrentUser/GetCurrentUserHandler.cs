@@ -9,7 +9,7 @@ internal sealed class GetCurrentUserHandler(
     ICurrentUser currentUser,
     ITenantContext tenant,
     ITenantRepository tenants,
-    IUserRepository users
+    IProfileRepository profiles
 ) : IQueryHandler<GetCurrentUserQuery, CurrentUserResponse>
 {
     public async Task<Result<CurrentUserResponse>> HandleAsync(
@@ -18,14 +18,12 @@ internal sealed class GetCurrentUserHandler(
     )
     {
         var row = await tenants.GetAsync(tenant.TenantId, cancellationToken);
-        var profiles = await users.GetProfilesAsync(currentUser.Sub, cancellationToken);
-        var permissions = await users.GetPermissionsAsync(currentUser.Sub, cancellationToken);
         return new CurrentUserResponse(
             currentUser.Sub,
             tenant.TenantId,
             row?.Name,
-            permissions,
-            profiles
+            await profiles.GetPermissionsAsync(currentUser.Sub, cancellationToken),
+            await profiles.GetHeldAsync(currentUser.Sub, cancellationToken)
         );
     }
 }

@@ -256,6 +256,51 @@ public sealed class AuthConfigurationTests(ApiFactory factory) : IClassFixture<A
         Assert.Equal(HttpStatusCode.NotFound, validResponse.StatusCode);
     }
 
+    /// <summary>
+    /// ASP.NET Core uses one policy provider, the last registered. It is Normetry's, and it still
+    /// serves what Lumen's would: registering Lumen's too would turn every <c>permission:</c>
+    /// name into a Lumen code nobody holds.
+    /// </summary>
+    [Fact]
+    public async Task One_policy_provider_serves_the_permission_the_Lumen_and_the_configured_policies()
+    {
+        var provider = factory.Services.GetRequiredService<IAuthorizationPolicyProvider>();
+        Assert.Equal(typeof(Program).Assembly, provider.GetType().Assembly);
+        Assert.DoesNotContain(
+            factory.Services.GetServices<IAuthorizationPolicyProvider>(),
+            registered => registered is Lumen.Authorization.AspNetCore.PermissionPolicyProvider
+        );
+
+        var permission = await provider.GetPolicyAsync(
+            HasPermissionAttribute.PolicyName(Permissions.Chat.Ask, Permissions.Documents.Read)
+        );
+        var lumen = await provider.GetPolicyAsync($"Lumen:{Permissions.Chat.Ask}");
+        var tenant = await provider.GetPolicyAsync(Policies.Tenant);
+
+        Assert.Equal(
+            [Permissions.Chat.Ask, Permissions.Documents.Read],
+            Assert.Single(permission!.Requirements.OfType<PermissionRequirement>()).AnyOf
+        );
+        // A permission policy contains the Tenant policy's requirements.
+        Assert.All(tenant!.Requirements, requirement =>
+            Assert.Contains(requirement, permission.Requirements)
+        );
+        Assert.Equal(
+            Permissions.Chat.Ask,
+            Assert
+                .Single(
+                    lumen!.Requirements.OfType<Lumen.Authorization.AspNetCore.PermissionRequirement>()
+                )
+                .Code
+        );
+        Assert.Null(await provider.GetPolicyAsync("NoSuchPolicy"));
+        Assert.Equal(tenant.Requirements, (await provider.GetFallbackPolicyAsync())!.Requirements);
+        Assert.NotEmpty((await provider.GetDefaultPolicyAsync()).Requirements);
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            provider.GetPolicyAsync(HasPermissionAttribute.PolicyName("reports.export"))
+        );
+    }
+
     [Theory]
     [InlineData("/health")]
     [InlineData("/alive")]

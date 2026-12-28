@@ -1,7 +1,6 @@
 using Microsoft.EntityFrameworkCore;
 using Normetry.Application.Abstractions;
 using Normetry.Application.Identity;
-using Normetry.Domain.Identity;
 
 namespace Normetry.Infrastructure.Persistence;
 
@@ -30,63 +29,23 @@ internal sealed class UserRepository(CoreDbContext db, ITenantContext tenant) : 
             cancellationToken
         );
 
-    public async Task<IReadOnlyList<ProfileSummary>> GetProfilesAsync(
-        string sub,
-        CancellationToken cancellationToken
-    ) =>
-        await HeldProfiles(sub)
-            .OrderBy(profile => profile.Name)
-            .Select(profile => new ProfileSummary(profile.Id, profile.Name, profile.SystemKey))
-            .ToListAsync(cancellationToken);
-
-    public async Task<IReadOnlyList<string>> GetPermissionsAsync(
-        string sub,
-        CancellationToken cancellationToken
-    )
-    {
-        var profiles = HeldProfiles(sub);
-        // Owner's grants_all covers every catalog row, present and future.
-        var names = await db
-            .Permissions.Where(permission =>
-                profiles.Any(profile =>
-                    profile.GrantsAll
-                    || profile.GrantedPermissions.Any(granted =>
-                        granted.Permission == permission.Name
-                    )
-                )
-            )
-            .Select(permission => permission.Name)
-            .ToListAsync(cancellationToken);
-        return [.. names.Order(StringComparer.Ordinal)];
-    }
-
-    public async Task<IReadOnlyList<UserResponse>> ListAsync(
-        string callerSub,
-        CancellationToken cancellationToken
-    ) =>
+    public async Task<IReadOnlyList<UserRow>> ListAsync(CancellationToken cancellationToken) =>
         await db
             .Users.OrderBy(user => user.DisplayName)
             .ThenBy(user => user.Id)
-            .Select(user => new UserResponse(
-                user.Id,
-                user.DisplayName,
-                user.Email,
-                user.Sub == callerSub,
-                db.Profiles.Where(profile =>
-                        user.Profiles.Any(held => held.ProfileId == profile.Id)
-                    )
-                    .OrderBy(profile => profile.Name)
-                    .Select(profile => new ProfileSummary(
-                        profile.Id,
-                        profile.Name,
-                        profile.SystemKey
-                    ))
-                    .ToList()
-            ))
+            .Select(user => new UserRow(user.Id, user.Sub, user.DisplayName, user.Email))
             .ToListAsync(cancellationToken);
 
-    public Task<bool> ExistsAsync(Guid id, CancellationToken cancellationToken) =>
-        db.Users.AnyAsync(user => user.Id == id, cancellationToken);
+    public async Task<Guid?> FindSubjectAsync(Guid id, CancellationToken cancellationToken) =>
+        Guid.TryParse(
+            await db
+                .Users.Where(user => user.Id == id)
+                .Select(user => user.Sub)
+                .FirstOrDefaultAsync(cancellationToken),
+            out var subject
+        )
+            ? subject
+            : null;
 
     public async Task<Guid?> FindIdAsync(string sub, CancellationToken cancellationToken) =>
         await db
@@ -114,41 +73,5 @@ internal sealed class UserRepository(CoreDbContext db, ITenantContext tenant) : 
         return await db
             .Users.Where(user => wanted.Contains(user.Id))
             .ToDictionaryAsync(user => user.Id, user => user.Sub, cancellationToken);
-    }
-
-    public Task AssignAsync(Guid userId, Guid profileId, CancellationToken cancellationToken) =>
-        // Safe under a repeated or concurrent assign. The composite foreign keys reject a user or
-        // profile of another tenant even if RLS let the row through.
-        db.Database.ExecuteSqlAsync(
-            $"""
-            INSERT INTO core.user_profiles (tenant_id, user_id, profile_id)
-            VALUES ({tenant.TenantId}, {userId}, {profileId})
-            ON CONFLICT DO NOTHING
-            """,
-            cancellationToken
-        );
-
-    public Task UnassignAsync(Guid userId, Guid profileId, CancellationToken cancellationToken) =>
-        db
-            .UserProfiles.Where(held => held.UserId == userId && held.ProfileId == profileId)
-            .ExecuteDeleteAsync(cancellationToken);
-
-    public async Task<IReadOnlyList<Guid>> ListHoldersAsync(
-        Guid profileId,
-        CancellationToken cancellationToken
-    ) =>
-        await db
-            .UserProfiles.Where(held => held.ProfileId == profileId)
-            .Select(held => held.UserId)
-            .ToListAsync(cancellationToken);
-
-    private IQueryable<Profile> HeldProfiles(string sub)
-    {
-        var held = db
-            .UserProfiles.Where(link =>
-                db.Users.Any(user => user.Id == link.UserId && user.Sub == sub)
-            )
-            .Select(link => link.ProfileId);
-        return db.Profiles.Where(profile => held.Contains(profile.Id));
     }
 }

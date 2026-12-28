@@ -1,8 +1,5 @@
-using System.Security.Claims;
-using Microsoft.AspNetCore.Http;
+using Lumen.Authorization.Contracts;
 using Microsoft.Extensions.DependencyInjection;
-using Normetry.Application.Identity.GetCurrentUserPermissions;
-using Normetry.BuildingBlocks.Cqrs;
 using Normetry.Domain.Identity;
 using Normetry.IntegrationTests.Database;
 using Xunit;
@@ -118,50 +115,17 @@ public sealed class CurrentUserTests
         Assert.Empty(await PermissionsAsync(ApiFactory.TenantB, ApiFactory.BistroOwner));
     }
 
-    [Fact]
-    public async Task A_permission_added_to_the_catalog_reaches_Owner_with_no_other_change()
-    {
-        const string Added = "reports.export";
-        var owner = db.ConnectionString("core_owner");
-        await using (var session = await Session.BeginAsync(owner))
-        {
-            await session.ExecuteAsync("INSERT INTO core.permissions VALUES ($1)", Added);
-            await session.CommitAsync();
-        }
-
-        try
-        {
-            Assert.Contains(
-                Added,
-                await PermissionsAsync(ApiFactory.TenantB, ApiFactory.BakeryOwner)
-            );
-            Assert.DoesNotContain(
-                Added,
-                await PermissionsAsync(ApiFactory.TenantB, ApiFactory.BakeryAuditor)
-            );
-        }
-        finally
-        {
-            await using var session = await Session.BeginAsync(owner);
-            await session.ExecuteAsync("DELETE FROM core.permissions WHERE name = $1", Added);
-            await session.CommitAsync();
-        }
-    }
-
-    /// <summary>The query the permission checks run, through the real pipeline and RLS.</summary>
+    /// <summary>What the permission checks ask Lumen: the user's permissions in the tenant.</summary>
     private async Task<IReadOnlyList<string>> PermissionsAsync(string tenant, string sub)
     {
         using var scope = db.Api.Services.CreateScope();
-        scope.ServiceProvider.GetRequiredService<IHttpContextAccessor>().HttpContext =
-            new DefaultHttpContext
-            {
-                User = new ClaimsPrincipal(
-                    new ClaimsIdentity([new("sub", sub), new("tenant_id", tenant)], "test")
-                ),
-            };
-        var result = await scope
-            .ServiceProvider.GetRequiredService<IDispatcher>()
-            .QueryAsync(new GetCurrentUserPermissionsQuery(), Ct);
-        return result.Value;
+        return
+        [
+            .. (
+                await scope
+                    .ServiceProvider.GetRequiredService<IUserPermissionService>()
+                    .GetPermissionsAsync(Guid.Parse(sub), Guid.Parse(tenant), Ct)
+            ).Order(StringComparer.Ordinal),
+        ];
     }
 }
