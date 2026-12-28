@@ -15,6 +15,7 @@ using Normetry.Infrastructure.Authorization;
 using Normetry.Infrastructure.Messaging;
 using Normetry.Infrastructure.Persistence;
 using Normetry.Infrastructure.Storage;
+using Npgsql;
 
 namespace Normetry.Infrastructure;
 
@@ -94,7 +95,12 @@ public static class DependencyInjection
     {
         LumenAuthorizationServiceCollectionExtensions.AddLumenAuthorization(
             services,
-            CoreDatabase.GetConnectionString(configuration),
+            // Same role, its own pool: a request holds its core transaction's connection while
+            // Lumen takes another, and would otherwise wait on the pool it is itself filling.
+            new NpgsqlConnectionStringBuilder(CoreDatabase.GetConnectionString(configuration))
+            {
+                ApplicationName = "normetry-lumen",
+            }.ConnectionString,
             options =>
             {
                 options.Provider = DatabaseProvider.PostgreSQL;
