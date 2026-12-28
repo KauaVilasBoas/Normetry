@@ -1,6 +1,7 @@
 using System.Net;
 using System.Reflection;
 using System.Text;
+using System.Text.Json;
 using Lumen.Authorization.AspNetCore;
 using Lumen.Mcp;
 using Microsoft.AspNetCore.Authorization;
@@ -8,6 +9,7 @@ using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Routing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using ModelContextProtocol.Server;
 using Normetry.Api.Auth;
@@ -141,6 +143,90 @@ public sealed class McpConfigurationTests(ApiFactory factory) : IClassFixture<Ap
 
         Assert.Contains(UnmarkedTools.Name, error.Message);
         Assert.DoesNotContain("list_establishments", error.Message);
+    }
+
+    [Fact]
+    public void The_dev_realm_offers_the_scope_to_normetry_dev_only_and_only_when_asked()
+    {
+        // Until #222 this is what keeps the web app's tokens away from the tools: the server
+        // accepts any accepted client's token that carries the scope.
+        using var realm = JsonDocument.Parse(
+            File.ReadAllText(
+                System.IO.Path.Combine(AppContext.BaseDirectory, "keycloak", "normetry-realm.json")
+            )
+        );
+        static string[] Scopes(JsonElement client, string list) =>
+            client.TryGetProperty(list, out var scopes)
+                ? [.. scopes.EnumerateArray().Select(scope => scope.GetString()!)]
+                : [];
+        var clients = realm
+            .RootElement.GetProperty("clients")
+            .EnumerateArray()
+            .ToDictionary(client => client.GetProperty("clientId").GetString()!);
+
+        Assert.Contains(realm.RootElement.GetProperty("clientScopes").EnumerateArray(), scope =>
+            scope.GetProperty("name").GetString() == McpServerTests.Scope
+        );
+        Assert.Equal(
+            [McpServerTests.Scope],
+            Scopes(clients["normetry-dev"], "optionalClientScopes")
+        );
+        // Listed, and empty: a missing list would get the realm's defaults.
+        Assert.True(clients["normetry-web"].TryGetProperty("optionalClientScopes", out _));
+        Assert.True(clients["normetry-web"].TryGetProperty("defaultClientScopes", out _));
+        Assert.All(clients, client =>
+        {
+            Assert.DoesNotContain(
+                McpServerTests.Scope,
+                Scopes(client.Value, "defaultClientScopes")
+            );
+            if (client.Key != "normetry-dev")
+            {
+                Assert.DoesNotContain(
+                    McpServerTests.Scope,
+                    Scopes(client.Value, "optionalClientScopes")
+                );
+            }
+        });
+        // No realm-wide default either, which a client without its own lists would inherit.
+        Assert.False(realm.RootElement.TryGetProperty("defaultDefaultClientScopes", out _));
+        Assert.False(realm.RootElement.TryGetProperty("defaultOptionalClientScopes", out _));
+    }
+
+    [Fact]
+    public void The_logger_factory_is_the_one_that_keeps_the_SDKs_payload_logs_off()
+    {
+        var loggers = factory.Services.GetRequiredService<ILoggerFactory>();
+        var lines = new List<LogLevel>();
+        loggers.AddProvider(new LevelsProvider(lines));
+
+        var sdk = loggers.CreateLogger("ModelContextProtocol.Server.McpServer");
+        sdk.LogTrace("payload");
+        sdk.LogDebug("kept");
+
+        Assert.Equal("McpPayloadLogGuard", loggers.GetType().Name);
+        Assert.False(sdk.IsEnabled(LogLevel.Trace));
+        Assert.DoesNotContain(LogLevel.Trace, lines);
+    }
+
+    private sealed class LevelsProvider(List<LogLevel> lines) : ILoggerProvider, ILogger
+    {
+        public ILogger CreateLogger(string categoryName) => this;
+
+        public IDisposable? BeginScope<TState>(TState state)
+            where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(
+            LogLevel logLevel,
+            EventId eventId,
+            TState state,
+            Exception? exception,
+            Func<TState, Exception?, string> formatter
+        ) => lines.Add(logLevel);
+
+        public void Dispose() { }
     }
 
     private static Task<HttpResponseMessage> PostAsync(HttpClient client)

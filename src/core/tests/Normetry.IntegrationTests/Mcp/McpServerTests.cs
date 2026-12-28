@@ -283,6 +283,108 @@ public sealed class McpServerTests : IAsyncDisposable
         );
     }
 
+    [Theory]
+    [InlineData("\"Zephyrine Quolmsby\"")]
+    [InlineData("42")]
+    [InlineData("{\"a\":\"Zephyrine Quolmsby\"}")]
+    [InlineData("null")]
+    public async Task A_name_that_is_no_registered_tool_is_refused_with_one_audit_line_and_no_log_of_it(
+        string name
+    )
+    {
+        var target = await TestTenants.NewTargetAsync(db, indexed: false);
+
+        using var response = await PostAsync(
+            Token(target.Tenant, target.Owner),
+            """{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":NAME,"arguments":{}}}""".Replace(
+                "NAME",
+                name
+            )
+        );
+
+        // A JSON-RPC error, not a 500, and nothing of the tenant in it.
+        var body = await response.Content.ReadAsStringAsync(Ct);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Contains("\"code\":-32602,\"message\":\"Unknown tool.\"", body);
+        Assert.DoesNotContain(target.Establishment.ToString(), body);
+        Assert.DoesNotContain("Quolmsby", body);
+        Assert.Empty(ran);
+        Assert.Single(AuditLines("(unknown)", "Failed", target.Tenant, target.Owner));
+        Assert.Equal(1, logs.Lines.Count(line => line.Contains("MCP tool call")));
+        Assert.DoesNotContain(logs.Lines, line => line.Contains("Quolmsby"));
+    }
+
+    /// <summary>
+    /// A known gap (ADR 015): the SDK tags the request's span with the tool name it was sent,
+    /// before any filter of ours runs. When this fails, the SDK changed: update the ADR.
+    /// </summary>
+    [Fact]
+    public async Task The_SDK_still_puts_an_unknown_tool_name_in_its_span_tag()
+    {
+        var target = await TestTenants.NewTargetAsync(db, indexed: false);
+
+        using var response = await PostAsync(
+            Token(target.Tenant, target.Owner),
+            """{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"Zephyrine Quolmsby"}}"""
+        );
+
+        Assert.Contains(logs.Tags, tag => tag.Contains($"gen_ai.tool.name={Marker}"));
+    }
+
+    /// <summary>
+    /// A known gap (ADR 015): Lumen.Mcp 0.1.0-preview.1 reports Denied for any call that never
+    /// reached the tool, here an Owner's call the SDK could not bind, and not only for an
+    /// authorization refusal. The next preview reports nothing for it: update this test then.
+    /// </summary>
+    [Fact]
+    public async Task A_call_the_SDK_cannot_bind_runs_nothing_and_the_shipped_Lumen_audits_it_as_Denied()
+    {
+        var target = await TestTenants.NewTargetAsync(db, indexed: false);
+
+        using var response = await PostAsync(
+            Token(target.Tenant, target.Owner),
+            """{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_establishments","arguments":5}}"""
+        );
+
+        var body = await response.Content.ReadAsStringAsync(Ct);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Contains("\"code\":-32603,\"message\":\"An error occurred.\"", body);
+        Assert.DoesNotContain(target.Establishment.ToString(), body);
+        Assert.Empty(ran);
+        Assert.Single(AuditLines(ListEstablishments, "Denied", target.Tenant, target.Owner));
+        Assert.Equal(1, logs.Lines.Count(line => line.Contains("MCP tool call")));
+    }
+
+    [Fact]
+    public async Task Until_the_MCP_scheme_of_222_a_web_token_that_carried_the_scope_would_use_the_tools()
+    {
+        // Nothing in the API refuses normetry-web here: the realm never gives it the scope
+        // (McpConfigurationTests reads the realm file). #222 adds the server's own check.
+        var target = await TestTenants.NewTargetAsync(db, indexed: false);
+        await using var web = await ConnectAsync(
+            api,
+            Token(target.Tenant, target.Owner, client: "normetry-web")
+        );
+        await using var webAsIssued = await ConnectAsync(
+            api,
+            Token(target.Tenant, target.Owner, scope: false, client: "normetry-web")
+        );
+
+        Assert.Equal([target.Establishment], await EstablishmentIdsAsync(web));
+        Assert.Empty(await webAsIssued.ListToolsAsync(cancellationToken: Ct));
+    }
+
+    private async Task<HttpResponseMessage> PostAsync(string token, string json)
+    {
+        using var http = api.CreateClient(token);
+        using var request = new HttpRequestMessage(HttpMethod.Post, Path)
+        {
+            Content = new StringContent(json, Encoding.UTF8, "application/json"),
+        };
+        request.Headers.Accept.ParseAdd("application/json, text/event-stream");
+        return await http.SendAsync(request, Ct);
+    }
+
     [Fact]
     public async Task The_demo_Owner_holds_the_tool_and_the_demo_Manager_does_not()
     {
@@ -364,7 +466,7 @@ public sealed class McpServerTests : IAsyncDisposable
         Assert.Single(AuditLines(ProbeTools.Echo, "Denied", target.Tenant, withoutScope));
         Assert.Equal(4, logs.Lines.Count(line => line.Contains("MCP tool call")));
         Assert.Contains(AuditLines(ProbeTools.Echo, "Denied", target.Tenant, withoutScope), line =>
-            line.Contains("client normetry-web")
+            line.Contains("client normetry-dev")
         );
         // "Quolmsby" alone also catches an encoded space.
         Assert.DoesNotContain(logs.Lines, line =>
@@ -400,12 +502,18 @@ public sealed class McpServerTests : IAsyncDisposable
     }
 
     /// <summary>A token for <c>/mcp</c>: Keycloak's <c>scope</c> claim, with or without <c>mcp:tools</c>.</summary>
-    public static string Token(Guid tenant, string sub, bool scope = true) =>
+    public static string Token(
+        Guid tenant,
+        string sub,
+        bool scope = true,
+        string client = "normetry-dev"
+    ) =>
         ApiFactory.CreateToken(token =>
         {
             token.Claims["tenant_id"] = tenant.ToString();
             token.Claims["sub"] = sub;
             token.Claims["scope"] = scope ? $"openid profile {Scope}" : "openid profile";
+            token.Claims["azp"] = client;
         });
 
     /// <summary>The SDK client over the in-memory server, streamable HTTP.</summary>

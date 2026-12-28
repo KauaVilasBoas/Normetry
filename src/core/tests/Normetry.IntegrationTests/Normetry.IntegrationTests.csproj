@@ -34,6 +34,12 @@
       Link="rabbitmq\%(RecursiveDir)%(Filename)%(Extension)"
       CopyToOutputDirectory="PreserveNewest"
     />
+    <!-- The dev realm, whose client scopes McpConfigurationTests check. -->
+    <None
+      Include="..\..\..\..\deploy\keycloak\normetry-realm.json"
+      Link="keycloak\normetry-realm.json"
+      CopyToOutputDirectory="PreserveNewest"
+    />
     <!-- The demo documents the development seed uploads, checked through the real commands. -->
     <None
       Include="..\..\..\..\evals\establishments\**"
