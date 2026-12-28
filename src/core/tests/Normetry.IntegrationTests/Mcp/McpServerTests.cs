@@ -337,7 +337,7 @@ public sealed class McpServerTests : IAsyncDisposable
     /// authorization refusal. The next preview reports nothing for it: update this test then.
     /// </summary>
     [Fact]
-    public async Task A_call_the_SDK_cannot_bind_runs_nothing_and_the_shipped_Lumen_audits_it_as_Denied()
+    public async Task A_call_the_SDK_cannot_bind_runs_nothing_and_is_never_audited_as_Allowed()
     {
         var target = await TestTenants.NewTargetAsync(db, indexed: false);
 
@@ -351,8 +351,10 @@ public sealed class McpServerTests : IAsyncDisposable
         Assert.Contains("\"code\":-32603,\"message\":\"An error occurred.\"", body);
         Assert.DoesNotContain(target.Establishment.ToString(), body);
         Assert.Empty(ran);
-        Assert.Single(AuditLines(ListEstablishments, "Denied", target.Tenant, target.Owner));
-        Assert.Equal(1, logs.Lines.Count(line => line.Contains("MCP tool call")));
+        // The shipped preview publishes its Denied line after the response, with the request's
+        // cancellation token, so the line may or may not be there yet: never Allowed, never two.
+        Assert.Empty(AuditLines(ListEstablishments, "Allowed", target.Tenant, target.Owner));
+        Assert.InRange(logs.Lines.Count(line => line.Contains("MCP tool call")), 0, 1);
     }
 
     [Fact]
