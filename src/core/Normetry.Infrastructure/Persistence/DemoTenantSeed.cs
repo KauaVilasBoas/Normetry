@@ -1,4 +1,4 @@
-using Microsoft.EntityFrameworkCore;
+﻿using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -141,7 +141,10 @@ public sealed class DemoTenantSeed(
         return system;
     }
 
-    /// <summary>Each demo user the tenant lacks (by <c>sub</c>), with its one system profile.</summary>
+    /// <summary>
+    /// Each demo user the tenant lacks (by <c>sub</c>), with its one system profile; every demo
+    /// user gets its profile when the tenant has no Owner.
+    /// </summary>
     private async Task EnsureDemoUsersAsync(
         CoreDbContext db,
         IProfileRepository profiles,
@@ -151,13 +154,24 @@ public sealed class DemoTenantSeed(
     )
     {
         var existing = await db.Users.Select(user => user.Sub).ToListAsync(cancellationToken);
+        // A tenant always has an Owner, so one without any is a database from before the Lumen
+        // store (ADR 016), whose assignments went with the dropped tables: its demo users get
+        // their profiles again.
+        var ownerless =
+            (
+                await profiles.ListHoldersAsync(system[Profile.SystemKeys.Owner], cancellationToken)
+            ).Count == 0;
         foreach (var (sub, displayName, email, systemKey) in tenant.Users)
         {
-            if (!existing.Contains(sub))
+            var isNew = !existing.Contains(sub);
+            if (isNew)
             {
                 db.Users.Add(User.Create(tenant.Id, sub, displayName, email));
-                await profiles.AssignAsync(Guid.Parse(sub), system[systemKey], cancellationToken);
                 logger.LogInformation("Seeding demo user {DisplayName}", displayName);
+            }
+            if (isNew || ownerless)
+            {
+                await profiles.AssignAsync(Guid.Parse(sub), system[systemKey], cancellationToken);
             }
         }
     }
