@@ -1,6 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { allPermissions } from "../test/fakes";
-import { countLabel, groupPermissions, sortProfiles, togglePermission } from "./profiles";
+import {
+  countLabel,
+  groupPermissions,
+  missingChanges,
+  missingFor,
+  missingNote,
+  sortProfiles,
+  togglePermission,
+} from "./profiles";
 
 const profile = (name: string, systemKey: "owner" | "manager" | "auditor" | null = null) => ({
   id: name,
@@ -55,6 +63,57 @@ describe("groupPermissions", () => {
       ["Profiles", ["profiles.read", "profiles.manage"]],
       ["reports", ["reports.read"]],
     ]);
+  });
+});
+
+describe("AI agents' tools", () => {
+  const tool = "mcp.list_establishments";
+
+  it("groups them last among the known areas, with the intro line", () => {
+    const groups = groupPermissions(["reports.read", "mcp.new_tool", tool, ...allPermissions]);
+
+    expect(groups.map((group) => group.legend).slice(-3)).toEqual([
+      "Profiles",
+      "AI agents",
+      "reports",
+    ]);
+    expect(groups.at(-2)?.names).toEqual([tool, "mcp.new_tool"]);
+    expect(groups.at(-2)?.description).toMatch(/^What an AI agent, such as Claude, may do/);
+    expect(groups.at(-3)?.description).toBeUndefined();
+  });
+
+  it.each([
+    ["granted without what it reads", [tool, "chat.ask"], ["establishments.read"]],
+    ["granted with what it reads", [tool, "establishments.read"], []],
+    ["not granted", ["chat.ask"], []],
+  ])("missingFor, %s", (_case, granted, missing) => {
+    expect(missingFor(tool, granted)).toEqual(missing);
+  });
+
+  it("misses nothing for a tool it does not know", () => {
+    expect(missingFor("mcp.new_tool", ["mcp.new_tool"])).toEqual([]);
+    expect(missingNote("mcp.new_tool", ["mcp.new_tool"])).toBeUndefined();
+  });
+
+  it("says what is missing with the permission's label", () => {
+    expect(missingNote(tool, [tool])).toBe(
+      "Won't work yet: this profile also needs “View establishments”.",
+    );
+    expect(missingNote(tool, [tool, "establishments.read"])).toBeUndefined();
+  });
+
+  it("announces a need that starts or is met, and nothing when the tool is taken away", () => {
+    const catalog = [...allPermissions, tool];
+
+    expect(missingChanges(catalog, [], [tool])).toEqual([
+      "“List establishments” won't work for AI agents until this profile has “View establishments”.",
+    ]);
+    expect(missingChanges(catalog, [tool, "establishments.read"], [tool])).toHaveLength(1);
+    expect(missingChanges(catalog, [tool], [tool, "establishments.read"])).toEqual([
+      "“List establishments” no longer needs anything else.",
+    ]);
+    expect(missingChanges(catalog, [tool], [])).toEqual([]);
+    expect(missingChanges(catalog, [tool], [tool, "chat.ask"])).toEqual([]);
   });
 });
 

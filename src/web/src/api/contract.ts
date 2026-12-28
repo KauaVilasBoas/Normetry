@@ -8,6 +8,7 @@ export const permissions = {
   chat: { ask: "chat.ask" },
   inspections: { read: "inspections.read", run: "inspections.run", review: "inspections.review" },
   profiles: { read: "profiles.read", manage: "profiles.manage" },
+  mcp: { listEstablishments: "mcp.list_establishments" },
 } as const;
 
 /** The `code` of a problem response the app reacts to (`problemCode` reads it). */

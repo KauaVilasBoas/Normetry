@@ -18,7 +18,7 @@ import {
 } from "../ui/primitives";
 import { EDITOR_TITLE_ID, useProfileEditor } from "./editor";
 import { NameDialog } from "./NameDialog";
-import { groupPermissions } from "./profiles";
+import { agentArea, groupPermissions, missingNote } from "./profiles";
 
 /**
  * One profile's permissions by area (`useProfileEditor`): the header with Rename and Delete, the
@@ -168,36 +168,60 @@ export function ProfileEditor({
             </p>
           )}
           <div className="mt-4 flex flex-col gap-4">
-            {groupPermissions(catalog).map((group) => (
-              <fieldset key={group.area} className="min-w-0">
-                <legend className="text-small font-semibold text-text-secondary">
-                  {group.legend}
-                </legend>
-                <div className="-mx-2 mt-1 grid xl:grid-cols-2">
-                  {group.names.map((permission) => {
-                    const text = copy.permissions[permission];
-                    const checked = granted.includes(permission);
-                    return editable ? (
-                      <Checkbox
-                        key={permission}
-                        label={text?.label ?? permission}
-                        description={text?.description}
-                        checked={checked}
-                        onChange={(event) => toggle(permission, event.target.checked)}
-                      />
-                    ) : (
-                      <ReadOnlyCheckbox
-                        key={permission}
-                        checked={checked}
-                        state={checked ? copy.profiles.granted : copy.profiles.notGranted}
-                        label={text?.label ?? permission}
-                        description={text?.description}
-                      />
-                    );
-                  })}
+            {groupPermissions(catalog).map((group) => {
+              const introId = `permissions-${group.area}-intro`;
+              const fieldset = (
+                <fieldset
+                  key={group.area}
+                  aria-describedby={group.description && introId}
+                  className="min-w-0"
+                >
+                  <legend className="text-small font-semibold text-text-secondary">
+                    {group.legend}
+                  </legend>
+                  {group.description && (
+                    <p id={introId} className="mt-1 max-w-160 text-small text-text-secondary">
+                      {group.description}
+                    </p>
+                  )}
+                  <div className="-mx-2 mt-1 grid xl:grid-cols-2">
+                    {group.names.map((permission) => {
+                      const text = copy.permissions[permission];
+                      // Owner holds everything, whatever its list says, and never lacks anything.
+                      const checked = grantsAll || granted.includes(permission);
+                      const note = grantsAll ? undefined : missingNote(permission, granted);
+                      return editable ? (
+                        <Checkbox
+                          key={permission}
+                          label={text?.label ?? permission}
+                          description={text?.description}
+                          note={note}
+                          checked={checked}
+                          onChange={(event) => toggle(permission, event.target.checked)}
+                        />
+                      ) : (
+                        <ReadOnlyCheckbox
+                          key={permission}
+                          checked={checked}
+                          state={checked ? copy.profiles.granted : copy.profiles.notGranted}
+                          label={text?.label ?? permission}
+                          description={text?.description}
+                          note={note}
+                        />
+                      );
+                    })}
+                  </div>
+                </fieldset>
+              );
+              // The border is on a wrapper: a legend interrupts a fieldset's own top border.
+              return group.area === agentArea ? (
+                <div key={group.area} className="border-t border-border pt-4">
+                  {fieldset}
                 </div>
-              </fieldset>
-            ))}
+              ) : (
+                fieldset
+              );
+            })}
           </div>
           {editable && (
             <div className="mt-5 flex flex-wrap items-center justify-end gap-3 border-t border-border pt-4">
