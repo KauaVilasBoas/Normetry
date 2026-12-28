@@ -21,8 +21,8 @@ Multi-tenant compliance copilot for regulated establishments (food service first
 
 ## Invariants (changing one needs a new ADR)
 
-- .NET writes only schema `core`; Python writes only schema `ai`. Results cross services as queue events.
-- Tenant isolation is PostgreSQL RLS with the tenant set per transaction. Every tenant-owned table follows the `rls-table` skill.
+- .NET writes only schemas `core` and `Lumen` (the tables of the Lumen.Authorization library, the permission store, ADR 016); Python writes only schema `ai`. Results cross services as queue events.
+- Tenant isolation is PostgreSQL RLS with the tenant set per transaction. Every tenant-owned table in `core` and `ai` follows the `rls-table` skill. The one exception is schema `Lumen`: its tables have no tenant column and no RLS, so profiles are scoped by `core.tenant_profiles` (under RLS) and by the tenant scope on every assignment, both checked in application code (ADR 016).
 - The tenant id comes from the validated JWT, never from the request body, query string or client headers.
 - The Python service is never public: only YARP (`/ai/*`) reaches it, with an internal token.
 - Nothing secret in the repo. Local: `.env` (git-ignored) and `dotnet user-secrets`. CI and deploy: GitHub Actions secrets. Never read, print or write secret values.
@@ -33,7 +33,7 @@ Multi-tenant compliance copilot for regulated establishments (food service first
   - `schema`: structure only (tables, columns, indexes, constraints, RLS policies, grants and revokes);
   - `data`: rows a migration inserts, updates or deletes (reference data every environment needs).
 - A migration is either schema or data, never both. Demo data for local development is not a migration: it goes through a development-only seed step.
-- .NET: project `src/core/Normetry.Migrations` with `Schema/` and `Data/` folders (one EF Core history). It is a short-lived console app the AppHost runs as `core_owner` before the API starts (#12).
+- .NET: project `src/core/Normetry.Migrations` with `Schema/` and `Data/` folders (one EF Core history). It is a short-lived console app the AppHost runs as `core_owner` before the API starts (#12). It applies Lumen.Authorization's own migrations (schema `Lumen`) first.
 - Python: `src/ai/migrations/schema/` and `src/ai/migrations/data/`, two Alembic version locations in one history; create with `uv run alembic revision --version-path migrations/schema -m "..."` (or `migrations/data`). A short-lived AppHost step runs `alembic upgrade head` as `ai_owner` before the AI service starts (#13).
 - Owner credentials exist only in those migration steps, never in a running service.
 
