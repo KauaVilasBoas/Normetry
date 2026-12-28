@@ -100,13 +100,33 @@ internal sealed class ProfileRepository(CoreDbContext db, ITenantContext tenant,
     {
         await RequireOwnedAsync(id, cancellationToken);
         await LockNamesAsync(cancellationToken);
-        return !(await ListAsync(cancellationToken)).Any(profile => profile.Name == name)
-            && await lumen.UpdateProfileAsync(
-                id,
-                ProfileNames.Stored(tenant.TenantId, name),
-                ProfileNames.CustomDescription,
-                cancellationToken
-            );
+        if ((await ListAsync(cancellationToken)).Any(profile => profile.Name == name))
+        {
+            return false;
+        }
+
+        var stored = ProfileNames.Stored(tenant.TenantId, name);
+        if (await RenameInLumenAsync())
+        {
+            return true;
+        }
+        // Lumen has the name, yet no profile of this tenant does: a failed create left it (see
+        // CreateAsync). Nobody can reach that profile, so it is deleted and the name is free.
+        var left = (await lumen.ListProfilesAsync(cancellationToken)).SingleOrDefault(profile =>
+            profile.Name == stored
+        );
+        if (
+            left is null
+            || await db.Profiles.AnyAsync(profile => profile.Id == left.Id, cancellationToken)
+        )
+        {
+            return false;
+        }
+        await lumen.DeleteProfileAsync(left.Id, cancellationToken);
+        return await RenameInLumenAsync();
+
+        Task<bool> RenameInLumenAsync() =>
+            lumen.UpdateProfileAsync(id, stored, ProfileNames.CustomDescription, cancellationToken);
     }
 
     public async Task SetPermissionsAsync(
@@ -165,7 +185,9 @@ internal sealed class ProfileRepository(CoreDbContext db, ITenantContext tenant,
             return [];
         }
         // One user id can hold profiles in several tenants: only this tenant's rows are visible
-        // here, so only its profiles are returned.
+        // here, so only its profiles are returned, and only those whose stored name is this
+        // tenant's (see ReadAsync).
+        held = [.. held.Where(profile => IsOwn(profile.Name))];
         var ids = held.Select(profile => profile.Id).ToArray();
         var owned = await db
             .Profiles.AsNoTracking()
@@ -212,7 +234,7 @@ internal sealed class ProfileRepository(CoreDbContext db, ITenantContext tenant,
         foreach (var subject in await SubjectsAsync(db, cancellationToken))
         {
             var held = await lumen.ListProfilesOfUserAsync(subject, cancellationToken);
-            if (held.Any(profile => profile.Id == profileId))
+            if (held.Any(profile => profile.Id == profileId && IsOwn(profile.Name)))
             {
                 holders.Add(subject);
             }
@@ -256,7 +278,7 @@ internal sealed class ProfileRepository(CoreDbContext db, ITenantContext tenant,
         await lumen.GetProfileAsync(row.Id, cancellationToken) is { } stored
         // A row here is not enough: the profile's stored name must carry this tenant's prefix,
         // so a row that somehow pointed at another tenant's profile shows and changes nothing.
-        && ProfileNames.TenantOf(stored.Name) == tenant.TenantId
+        && IsOwn(stored.Name)
             ? new(
                 row.Id,
                 ProfileNames.Display(stored.Name),
@@ -280,6 +302,9 @@ internal sealed class ProfileRepository(CoreDbContext db, ITenantContext tenant,
             throw new InvalidOperationException("The tenant does not own this profile.");
         }
     }
+
+    /// <summary>The stored name carries this tenant's prefix.</summary>
+    private bool IsOwn(string stored) => ProfileNames.TenantOf(stored) == tenant.TenantId;
 
     private Task LockNamesAsync(CancellationToken cancellationToken) =>
         db.Database.ExecuteSqlAsync(
