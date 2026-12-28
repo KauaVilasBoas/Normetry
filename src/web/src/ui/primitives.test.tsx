@@ -312,6 +312,25 @@ describe("Checkbox", () => {
 
     expect(screen.getByRole("checkbox")).toHaveAccessibleDescription("Due Nov 23 Overdue");
   });
+
+  it("describes itself with its note after the description, inside the label", async () => {
+    render(
+      <>
+        <Checkbox
+          label="List establishments"
+          description="Lets the agent see them."
+          note="Won't work yet."
+          aria-describedby="b"
+        />
+        <span id="b">Later</span>
+      </>,
+    );
+
+    const checkbox = screen.getByRole("checkbox", { name: "List establishments" });
+    expect(checkbox).toHaveAccessibleDescription("Lets the agent see them. Won't work yet. Later");
+    await userEvent.click(screen.getByText("Won't work yet."));
+    expect(checkbox).toBeChecked();
+  });
 });
 
 describe("DetailUnavailable", () => {
@@ -361,5 +380,13 @@ describe("ReadOnlyCheckbox", () => {
 
     expect(screen.getByText("Dimmed")).toHaveClass("text-text-secondary");
     expect(screen.getByText("Plain")).not.toHaveClass("text-text-secondary");
+  });
+
+  it("shows its note under the description", () => {
+    render(
+      <ReadOnlyCheckbox checked state="Granted:" label="List" description="Sees." note="Needs." />,
+    );
+
+    expect(screen.getByText("Sees.").nextElementSibling).toHaveTextContent("Needs.");
   });
 });
