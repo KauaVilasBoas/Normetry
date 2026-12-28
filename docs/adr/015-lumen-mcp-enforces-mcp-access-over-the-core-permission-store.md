@@ -38,6 +38,7 @@ The official C# MCP SDK has authorization filters that honor ASP.NET Core author
   - When publishing the audit event fails, Lumen's warning logs the tool name as the client sent it. With the filter above, only registered names reach it.
   Lumen's source after that commit fixes the first four, so the bump to the next preview closes them. The bump needs the pinned test updated (`A_call_the_SDK_cannot_bind...`).
 - The SDK tags the span of a `tools/call` with the tool name it was sent (`gen_ai.tool.name`) before any filter runs, so text a caller sends as a tool name reaches that one trace tag. It is the caller's own input, never stored tenant data, and a filter cannot remove it; a test pins it. Removing it needs a span processor in ServiceDefaults or a change in the SDK.
+- A caller who may not use a registered tool gets the SDK's "Access forbidden" error, and a name that is no tool gets "Unknown tool.", so the two can be told apart. Tool names are not secret: they are in this public repository. `tools/list` hides them to keep an agent from trying tools it cannot use, not to conceal them.
 - We would revisit this if the preview stalls or the SDK ships permission and audit support of its own.
 
 ## Alternatives considered
