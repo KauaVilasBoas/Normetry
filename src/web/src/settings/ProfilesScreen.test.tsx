@@ -418,6 +418,14 @@ describe("AI agents group", () => {
     const fetch = renderSettings(
       {
         ...catalog(),
+        "/profiles": [
+          { body: profiles },
+          {
+            body: profiles.map((item) =>
+              item.id === kitchen.id ? { ...item, permissionCount: 3 } : item,
+            ),
+          },
+        ],
         "PUT /profiles/p-kitchen/permissions": {
           body: { ...kitchen, permissions: ["chat.ask", "establishments.read", tool] },
         },
@@ -450,44 +458,52 @@ describe("AI agents group", () => {
     });
     expect(box).toBeChecked();
     expect(within(card).queryByText("Unsaved changes")).toBeNull();
+    // The list sits beside the editor from 768px.
+    if (width === 1280)
+      expect(
+        await within(listCard()).findByRole("link", { name: "Kitchen lead 3 permissions" }),
+      ).toBeVisible();
   });
 
-  it("says what a granted tool still needs, following the draft, and announces it", async () => {
-    renderSettings(catalog(), kitchenPath);
-    const card = await editor("Kitchen lead");
-    const user = userEvent.setup();
-    const box = await within(card).findByRole("checkbox", { name: "List establishments" });
-    const view = within(card).getByRole("checkbox", { name: "View establishments" });
-    expect(within(card).queryByText(note)).toBeNull();
+  it.each([360, 1280])(
+    "says what a granted tool still needs, following the draft, and announces it (%ipx)",
+    async (width) => {
+      renderSettings(catalog(), { ...kitchenPath, width });
+      const card = await editor("Kitchen lead");
+      const user = userEvent.setup();
+      const box = await within(card).findByRole("checkbox", { name: "List establishments" });
+      const view = within(card).getByRole("checkbox", { name: "View establishments" });
+      expect(within(card).queryByText(note)).toBeNull();
 
-    box.focus();
-    await user.keyboard(" ");
-    expect(within(card).getByText(note)).toBeVisible();
-    expect(box).toHaveFocus();
-    expect(box).toHaveAccessibleDescription(
-      `Lets the agent see the organization's establishments. ${note}`,
-    );
-    expect(view).not.toBeChecked();
-    expect(screen.getByText(needs).parentElement).toHaveAttribute("aria-live", "polite");
-    expect(within(card).queryByRole("alert")).toBeNull();
-    await expectNoAxeViolations();
+      box.focus();
+      await user.keyboard(" ");
+      expect(within(card).getByText(note)).toBeVisible();
+      expect(box).toHaveFocus();
+      expect(box).toHaveAccessibleDescription(
+        `Lets the agent see the organization's establishments. ${note}`,
+      );
+      expect(view).not.toBeChecked();
+      expect(screen.getByText(needs).parentElement).toHaveAttribute("aria-live", "polite");
+      expect(within(card).queryByRole("alert")).toBeNull();
+      await expectNoAxeViolations();
 
-    await user.click(view);
-    expect(within(card).queryByText(note)).toBeNull();
-    expect(screen.getByText(met)).toBeInTheDocument();
-    await user.click(view);
-    expect(within(card).getByText(note)).toBeVisible();
-    expect(box).toBeChecked();
-    expect(screen.getAllByText(needs)).toHaveLength(2);
+      await user.click(view);
+      expect(within(card).queryByText(note)).toBeNull();
+      expect(screen.getByText(met)).toBeInTheDocument();
+      await user.click(view);
+      expect(within(card).getByText(note)).toBeVisible();
+      expect(box).toBeChecked();
+      expect(screen.getAllByText(needs)).toHaveLength(2);
 
-    await user.click(box);
-    expect(within(card).queryByText(note)).toBeNull();
-    expect(screen.getAllByText(met)).toHaveLength(1);
-    expect(within(card).getByRole("button", { name: "Save changes" })).toHaveAttribute(
-      "aria-disabled",
-      "true",
-    );
-  });
+      await user.click(box);
+      expect(within(card).queryByText(note)).toBeNull();
+      expect(screen.getAllByText(met)).toHaveLength(1);
+      expect(within(card).getByRole("button", { name: "Save changes" })).toHaveAttribute(
+        "aria-disabled",
+        "true",
+      );
+    },
+  );
 
   it.each([360, 1280])(
     "is read-only without profiles.manage, with the note for the saved set (%ipx)",
