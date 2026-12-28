@@ -1,4 +1,6 @@
+using System.Security.Claims;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
 using Lumen.Authorization;
 using Lumen.Authorization.AspNetCore;
@@ -7,6 +9,8 @@ using Lumen.Mcp;
 using Lumen.Modularity;
 using Microsoft.AspNetCore.Authorization;
 using ModelContextProtocol;
+using ModelContextProtocol.Protocol;
+using ModelContextProtocol.Server;
 using Normetry.Api.Auth;
 
 namespace Normetry.Api.Mcp;
@@ -43,7 +47,11 @@ internal static class McpSetup
         // The audit handler (ToolCallAuditLog) is found in this assembly.
         builder.Services.AddEventBus(typeof(McpSetup).Assembly);
         builder
-            .Services.AddMcpServer(options => options.ServerInstructions = Instructions)
+            .Services.AddMcpServer(options =>
+            {
+                options.ServerInstructions = Instructions;
+                options.Filters.Message.IncomingFilters.Add(RefuseUnknownTools);
+            })
             .WithHttpTransport(options => options.Stateless = true)
             // Also adds the SDK's authorization filters. A tool, prompt or resource without an
             // authorization attribute stops the API at startup.
@@ -58,6 +66,53 @@ internal static class McpSetup
     /// </summary>
     public static void MapMcpServer(this WebApplication app) =>
         app.MapMcp(Path).RequireAuthorization(Policies.Tenant);
+
+    /// <summary>
+    /// A <c>tools/call</c> whose name is not a registered tool is refused before the SDK's tool
+    /// pipeline and Lumen see it, with its own audit line. Both would write the client's text:
+    /// the SDK in an error log line, Lumen 0.1.0-preview.1 in its audit event (and a name that is
+    /// not a string makes its audit throw). The SDK still tags the request's span with the name
+    /// it was sent (<c>gen_ai.tool.name</c>); a filter cannot change that (ADR 015).
+    /// </summary>
+    private static McpMessageHandler RefuseUnknownTools(McpMessageHandler next) =>
+        async (context, cancellationToken) =>
+        {
+            if (
+                context.JsonRpcMessage is JsonRpcRequest { Method: RequestMethods.ToolsCall } call
+                && !(
+                    call.Params is JsonObject parameters
+                    && parameters["name"] is JsonValue value
+                    && value.TryGetValue<string>(out var name)
+                    && context.Server.ServerOptions.ToolCollection?.Any(tool =>
+                        tool.ProtocolTool.Name == name
+                    ) == true
+                )
+            )
+            {
+                if (context.Services is { } services)
+                {
+                    await services
+                        .GetRequiredService<IEventBus>()
+                        .PublishAsync(
+                            new McpToolCallAuditedEvent(
+                                ToolName: "",
+                                McpToolCallOutcome.Failed,
+                                context.User?.FindFirstValue(JwtClaimNames.Subject),
+                                context.User?.FindFirstValue(JwtClaimNames.AuthorizedParty),
+                                services
+                                    .GetRequiredService<ITenantScopeAccessor>()
+                                    .GetCurrentScopeId(),
+                                Duration: TimeSpan.Zero,
+                                ArgumentsHash: null,
+                                Arguments: null
+                            ),
+                            CancellationToken.None
+                        );
+                }
+                throw new McpProtocolException("Unknown tool.", McpErrorCode.InvalidParams);
+            }
+            await next(context, cancellationToken);
+        };
 
     /// <summary>
     /// Lumen's handler for <c>[RequirePermission]</c>, answered from the caller's profiles. Not
