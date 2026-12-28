@@ -78,10 +78,15 @@ internal sealed class ProfileRepository(CoreDbContext db, ITenantContext tenant,
             // there and failed before its row here was committed. Only this tenant writes names
             // with its prefix, so the profile is taken over, with the description and permissions
             // of this create. The unique index on the id refuses it if a tenant does own it.
-            id = (await lumen.ListProfilesAsync(cancellationToken))
-                .Single(profile => profile.Name == stored)
-                .Id;
-            await lumen.UpdateProfileAsync(id.Value, stored, description, cancellationToken);
+            var left = (await lumen.ListProfilesAsync(cancellationToken)).Single(profile =>
+                profile.Name == stored
+            );
+            if (ProfileNames.TenantOf(left.Name) != tenant.TenantId)
+            {
+                return null;
+            }
+            id = left.Id;
+            await lumen.UpdateProfileAsync(left.Id, stored, description, cancellationToken);
         }
 
         db.Profiles.Add(Profile.Own(tenant.TenantId, id.Value, systemKey));
@@ -112,15 +117,19 @@ internal sealed class ProfileRepository(CoreDbContext db, ITenantContext tenant,
     {
         await RequireOwnedAsync(id, cancellationToken);
         await lumen.SetPermissionsAsync(id, permissions, cancellationToken);
-        await InvalidateAsync(db, lumen, tenant.TenantId, cancellationToken);
+        // Lumen has saved: a client that disconnects now must not skip the invalidation.
+        await InvalidateAsync(db, lumen, tenant.TenantId, CancellationToken.None);
     }
 
     public async Task DeleteAsync(Guid id, CancellationToken cancellationToken)
     {
         await RequireOwnedAsync(id, cancellationToken);
         await lumen.DeleteProfileAsync(id, cancellationToken);
-        await db.Profiles.Where(profile => profile.Id == id).ExecuteDeleteAsync(cancellationToken);
-        await InvalidateAsync(db, lumen, tenant.TenantId, cancellationToken);
+        // Lumen has saved: a client that disconnects now must not skip the rest.
+        await db
+            .Profiles.Where(profile => profile.Id == id)
+            .ExecuteDeleteAsync(CancellationToken.None);
+        await InvalidateAsync(db, lumen, tenant.TenantId, CancellationToken.None);
     }
 
     public Task<bool> LockAsync(Guid id, CancellationToken cancellationToken) =>
@@ -133,7 +142,7 @@ internal sealed class ProfileRepository(CoreDbContext db, ITenantContext tenant,
         string sub,
         CancellationToken cancellationToken
     ) =>
-        Guid.TryParse(sub, out var subject)
+        SubjectId.TryParse(sub, out var subject)
             ?
             [
                 .. (
@@ -148,7 +157,7 @@ internal sealed class ProfileRepository(CoreDbContext db, ITenantContext tenant,
     )
     {
         if (
-            !Guid.TryParse(sub, out var subject)
+            !SubjectId.TryParse(sub, out var subject)
             || await lumen.ListProfilesOfUserAsync(subject, cancellationToken)
                 is not { Count: > 0 } held
         )
@@ -236,7 +245,7 @@ internal sealed class ProfileRepository(CoreDbContext db, ITenantContext tenant,
     ) =>
         [
             .. (await db.Users.Select(user => user.Sub).ToListAsync(cancellationToken))
-                .Select(sub => Guid.TryParse(sub, out var subject) ? subject : (Guid?)null)
+                .Select(sub => SubjectId.TryParse(sub, out var subject) ? subject : (Guid?)null)
                 .OfType<Guid>(),
         ];
 
@@ -245,6 +254,9 @@ internal sealed class ProfileRepository(CoreDbContext db, ITenantContext tenant,
         CancellationToken cancellationToken
     ) =>
         await lumen.GetProfileAsync(row.Id, cancellationToken) is { } stored
+        // A row here is not enough: the profile's stored name must carry this tenant's prefix,
+        // so a row that somehow pointed at another tenant's profile shows and changes nothing.
+        && ProfileNames.TenantOf(stored.Name) == tenant.TenantId
             ? new(
                 row.Id,
                 ProfileNames.Display(stored.Name),
@@ -256,11 +268,14 @@ internal sealed class ProfileRepository(CoreDbContext db, ITenantContext tenant,
 
     /// <summary>
     /// Every write to Lumen starts here: it locks the tenant's row for the profile and throws
-    /// when there is none, whatever the handler checked before.
+    /// when there is none, or when the profile it points at is not this tenant's in Lumen,
+    /// whatever the handler checked before.
     /// </summary>
     private async Task RequireOwnedAsync(Guid id, CancellationToken cancellationToken)
     {
-        if (!await LockAsync(id, cancellationToken))
+        if (
+            !await LockAsync(id, cancellationToken) || await GetAsync(id, cancellationToken) is null
+        )
         {
             throw new InvalidOperationException("The tenant does not own this profile.");
         }
