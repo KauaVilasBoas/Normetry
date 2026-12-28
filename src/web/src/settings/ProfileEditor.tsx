@@ -1,4 +1,5 @@
 import { CircleAlert, Pencil, ShieldCheck, Trash2 } from "lucide-react";
+import { Fragment } from "react";
 import { Link } from "react-router";
 import type { ProfileListItem } from "../api/profiles";
 import type { Me } from "../api/queries";
@@ -171,11 +172,7 @@ export function ProfileEditor({
             {groupPermissions(catalog).map((group) => {
               const introId = `permissions-${group.area}-intro`;
               const fieldset = (
-                <fieldset
-                  key={group.area}
-                  aria-describedby={group.description && introId}
-                  className="min-w-0"
-                >
+                <fieldset aria-describedby={group.description && introId} className="min-w-0">
                   <legend className="text-small font-semibold text-text-secondary">
                     {group.legend}
                   </legend>
@@ -214,12 +211,14 @@ export function ProfileEditor({
                 </fieldset>
               );
               // The border is on a wrapper: a legend interrupts a fieldset's own top border.
-              return group.area === agentArea ? (
-                <div key={group.area} className="border-t border-border pt-4">
-                  {fieldset}
-                </div>
-              ) : (
-                fieldset
+              return (
+                <Fragment key={group.area}>
+                  {group.area === agentArea ? (
+                    <div className="border-t border-border pt-4">{fieldset}</div>
+                  ) : (
+                    fieldset
+                  )}
+                </Fragment>
               );
             })}
           </div>
