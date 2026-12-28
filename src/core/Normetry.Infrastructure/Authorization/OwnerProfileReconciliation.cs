@@ -60,8 +60,11 @@ public sealed class OwnerProfileReconciliation(
         var db = scope.Services.GetRequiredService<CoreDbContext>();
         var lumen = scope.Services.GetRequiredService<LumenGateway>();
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
+        // Locked like every other write to the profile: two instances starting together give
+        // the catalog one after the other, and the second finds nothing left to give.
         if (
-            !await db.Profiles.AnyAsync(
+            !await db.LockByIdAsync<Profile>(listed.Id, cancellationToken)
+            || !await db.Profiles.AnyAsync(
                 profile => profile.Id == listed.Id && profile.SystemKey == Profile.SystemKeys.Owner,
                 cancellationToken
             )
