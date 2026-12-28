@@ -1,6 +1,6 @@
 # 015. Let Lumen.Mcp enforce MCP access over the core permission store
 
-- **Status:** Accepted
+- **Status:** Accepted (the store decision, Lumen reading the ADR 012 tables through Normetry's adapters, is superseded by [016](016-lumen-authorization-is-the-permission-store.md))
 - **Date:** 2026-12-28
 
 ## Context

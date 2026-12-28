@@ -1,6 +1,6 @@
 # 012. Authorize by permissions stored in the core database
 
-- **Status:** Accepted (amended 2026-11-17: one `[HasPermission]` naming several permissions accepts any of them)
+- **Status:** Accepted (amended 2026-11-17: one `[HasPermission]` naming several permissions accepts any of them; amended 2026-12-28 by [016](016-lumen-authorization-is-the-permission-store.md): Lumen.Authorization stores the catalog, the profiles and the assignments, and Owner holds its permissions as rows)
 - **Date:** 2026-11-16
 
 ## Context
