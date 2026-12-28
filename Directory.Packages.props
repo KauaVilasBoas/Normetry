@@ -9,6 +9,9 @@
     <PackageVersion Include="Aspire.Hosting.Python" Version="13.6.5" />
     <PackageVersion Include="Aspire.Hosting.Azure.Storage" Version="13.6.5" />
     <PackageVersion Include="Aspire.Hosting.RabbitMQ" Version="13.6.5" />
+    <!-- Aspire.Hosting 13.6.5 brings YamlDotNet 18.1.0, which has GHSA-r5w3-c3gf-w53h (NU1903).
+         The AppHost references the patched version directly until Aspire moves on. -->
+    <PackageVersion Include="YamlDotNet" Version="18.1.2" />
   </ItemGroup>
   <ItemGroup Label="ServiceDefaults (versions from the Aspire 13.6.5 template)">
     <PackageVersion Include="Microsoft.Extensions.Http.Resilience" Version="10.11.1" />

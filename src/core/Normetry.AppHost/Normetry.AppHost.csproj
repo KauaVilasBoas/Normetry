@@ -25,5 +25,6 @@
     <PackageReference Include="Aspire.Hosting.PostgreSQL" />
     <PackageReference Include="Aspire.Hosting.Python" />
     <PackageReference Include="Aspire.Hosting.RabbitMQ" />
+    <PackageReference Include="YamlDotNet" />
   </ItemGroup>
 </Project>
