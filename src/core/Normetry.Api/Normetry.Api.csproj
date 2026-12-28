@@ -7,6 +7,9 @@
     <PackageReference Include="Yarp.ReverseProxy" />
   </ItemGroup>
   <ItemGroup>
+    <InternalsVisibleTo Include="Normetry.UnitTests" />
+  </ItemGroup>
+  <ItemGroup>
     <ProjectReference Include="..\Normetry.Application\Normetry.Application.csproj" />
     <ProjectReference Include="..\Normetry.Infrastructure\Normetry.Infrastructure.csproj" />
     <ProjectReference Include="..\Normetry.ServiceDefaults\Normetry.ServiceDefaults.csproj" />
