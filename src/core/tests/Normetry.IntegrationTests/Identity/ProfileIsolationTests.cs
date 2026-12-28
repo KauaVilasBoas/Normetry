@@ -308,4 +308,299 @@ public sealed class ProfileIsolationTests
         await AssertNotFoundAsync(owner.GetAsync($"/profiles/{gone}", Ct), "profile.not_found");
         await AssertNotFoundAsync(owner.DeleteAsync($"/profiles/{gone}", Ct), "profile.not_found");
     }
+
+    private async Task<OwnerProfileReconciliation> RunOwnerStepAsync()
+    {
+        var step = db
+            .Api.Services.GetServices<IHostedService>()
+            .OfType<OwnerProfileReconciliation>()
+            .Single();
+        await step.StartAsync(Ct);
+        return step;
+    }
+
+    /// <summary>A Lumen profile with the tenant's prefix that no row of the core claims.</summary>
+    private async Task<Guid> LeaveInLumenAsync(
+        Guid tenant,
+        string name,
+        string description,
+        params string[] permissions
+    )
+    {
+        using var scope = db.Api.Services.CreateScope();
+        var lumen = scope.ServiceProvider.GetRequiredService<LumenGateway>();
+        var id = (
+            await lumen.CreateProfileAsync(ProfileNames.Stored(tenant, name), description, Ct)
+        )!.Value;
+        await lumen.SetPermissionsAsync(id, permissions, Ct);
+        return id;
+    }
+
+    private async Task<LumenProfile> InLumenAsync(Guid id)
+    {
+        using var scope = db.Api.Services.CreateScope();
+        return (
+            await scope.ServiceProvider.GetRequiredService<LumenGateway>().GetProfileAsync(id, Ct)
+        )!;
+    }
+
+    private async Task ClaimAsync(Guid tenant, Guid profile)
+    {
+        await using var session = await Session.BeginAsync(db.ConnectionString("app_core"), tenant);
+        await session.ExecuteAsync(
+            "INSERT INTO core.tenant_profiles (tenant_id, id) VALUES ($1, $2)",
+            tenant,
+            profile
+        );
+        await session.CommitAsync();
+    }
+
+    /// <summary>
+    /// Assignments nobody can make through the API, written straight into Lumen's table as
+    /// app_core (which holds INSERT there, and the table has no RLS). Pinned as it behaves, the
+    /// weak spots included: see the comments.
+    /// </summary>
+    [Fact]
+    public async Task Assignments_written_outside_the_API_behave_as_pinned_here()
+    {
+        var (tenantA, _, ownerA) = await NewTenantAsync();
+        var (tenantB, _, ownerB) = await NewTenantAsync();
+        var kitchenB = await TestTenants.GrantAsync(
+            db,
+            tenantB,
+            Guid.NewGuid().ToString(),
+            Permissions.Establishments.Read
+        );
+        var (unscoped, crossed) = (Guid.NewGuid().ToString(), Guid.NewGuid().ToString());
+        foreach (var sub in new[] { unscoped, crossed })
+        {
+            await TestTenants.AddUserAsync(db, tenantA, sub);
+            await TestTenants.AddUserAsync(db, tenantB, sub);
+        }
+        await using (var session = await Session.BeginAsync(db.ConnectionString("app_core")))
+        {
+            const string Insert = """
+                INSERT INTO "Lumen"."UserProfile" ("Id", "UserId", "ProfileId", "ScopeId", "IsDeleted")
+                VALUES (gen_random_uuid(), $1, $2, $3, false)
+                """;
+            await session.ExecuteAsync(Insert, Guid.Parse(unscoped), kitchenB, null);
+            await session.ExecuteAsync(Insert, Guid.Parse(crossed), kitchenB, tenantA);
+            await session.CommitAsync();
+        }
+
+        async Task<CurrentUserResponse> MeAsync(Guid tenant, string sub)
+        {
+            using var client = Client(tenant, sub);
+            return (await client.GetFromJsonAsync<CurrentUserResponse>("/me", Ct))!;
+        }
+        var (unscopedInA, unscopedInB) = (
+            await MeAsync(tenantA, unscoped),
+            await MeAsync(tenantB, unscoped)
+        );
+        var (crossedInA, crossedInB) = (
+            await MeAsync(tenantA, crossed),
+            await MeAsync(tenantB, crossed)
+        );
+
+        // An assignment without a scope grants nothing in any tenant.
+        Assert.Empty(unscopedInA.Permissions);
+        Assert.Empty(unscopedInB.Permissions);
+        Assert.Empty(unscopedInA.Profiles);
+        // An assignment scoped to A of a profile B owns grants nothing in B...
+        Assert.Empty(crossedInB.Permissions);
+        // ...but it does grant B's profile's permissions inside A, where no screen shows it: A
+        // does not own the profile. Lumen joins assignment to profile with no tenant between
+        // them. The API never writes such a row; only SQL on Lumen's tables can.
+        Assert.Equal([Permissions.Establishments.Read], crossedInA.Permissions);
+        Assert.Empty(crossedInA.Profiles);
+        // Lumen 3.0.1 lists a user's profiles without their scope, so in B, which owns the
+        // profile, both users are shown as holding it although it grants them nothing there.
+        Assert.Equal([kitchenB], unscopedInB.Profiles.Select(profile => profile.Id));
+        Assert.Equal([kitchenB], crossedInB.Profiles.Select(profile => profile.Id));
+        var usersB = await UsersAsync(ownerB);
+        Assert.All(usersB.Where(user => user.Profiles.Count == 1 && !user.IsCurrentUser), user =>
+            Assert.Equal(kitchenB, user.Profiles[0].Id)
+        );
+        Assert.DoesNotContain(
+            (await UsersAsync(ownerA)).SelectMany(user => user.Profiles),
+            profile => profile.Id == kitchenB
+        );
+    }
+
+    [Fact]
+    public async Task A_profile_named_like_another_tenants_stored_name_stays_the_namers_own()
+    {
+        var (_, _, ownerA) = await NewTenantAsync();
+        var (tenantB, _, ownerB) = await NewTenantAsync();
+        var kitchenB = await CreateAsync(ownerB, "Kitchen");
+        (
+            await SetPermissionsAsync(ownerB, kitchenB, Permissions.Chat.Ask)
+        ).EnsureSuccessStatusCode();
+        // Exactly what Lumen holds for B's Kitchen, typed in by tenant A.
+        var lookalike = ProfileNames.Stored(tenantB, "Kitchen");
+
+        var created = await CreateAsync(ownerA, lookalike);
+        (
+            await SetPermissionsAsync(ownerA, created, Permissions.Documents.Read)
+        ).EnsureSuccessStatusCode();
+
+        Assert.NotEqual(kitchenB, created);
+        Assert.Equal(
+            lookalike,
+            (await ownerA.GetFromJsonAsync<ProfileResponse>($"/profiles/{created}", Ct))!.Name
+        );
+        var stored = await ownerB.GetFromJsonAsync<ProfileResponse>($"/profiles/{kitchenB}", Ct);
+        Assert.Equal("Kitchen", stored!.Name);
+        Assert.Equal([Permissions.Chat.Ask], stored.Permissions);
+        Assert.Equal(4, (await ProfilesAsync(ownerB)).Length);
+    }
+
+    [Fact]
+    public async Task The_startup_step_gives_nothing_to_a_profile_that_is_not_a_tenants_Owner()
+    {
+        var (tenant, _, owner) = await NewTenantAsync();
+        var kitchen = await CreateAsync(owner, "Kitchen");
+        (await SetPermissionsAsync(owner, kitchen, Permissions.Chat.Ask)).EnsureSuccessStatusCode();
+        // Described as an Owner in Lumen, which is only where the step looks first: one that no
+        // tenant owns, and one its tenant owns as a profile of its own.
+        var orphan = await LeaveInLumenAsync(tenant, "Ghost", ProfileNames.OwnerDescription);
+        var claimed = await LeaveInLumenAsync(tenant, "Pretender", ProfileNames.OwnerDescription);
+        await ClaimAsync(tenant, claimed);
+
+        await RunOwnerStepAsync();
+
+        Assert.Empty((await InLumenAsync(orphan)).Permissions);
+        Assert.Empty((await InLumenAsync(claimed)).Permissions);
+        Assert.Equal([Permissions.Chat.Ask], (await InLumenAsync(kitchen)).Permissions);
+    }
+
+    [Fact]
+    public async Task Taking_a_permission_or_the_profile_away_applies_to_the_same_tokens_next_request()
+    {
+        var (tenant, _, owner) = await NewTenantAsync();
+        using var cook = Client(tenant, Guid.NewGuid().ToString());
+        (await cook.GetAsync("/me", Ct)).EnsureSuccessStatusCode(); // first sign-in
+        var cookId = (await UsersAsync(owner)).Single(user => !user.IsCurrentUser).Id;
+        var kitchen = await CreateAsync(owner, "Kitchen");
+        (
+            await owner.PutAsync($"/users/{cookId}/profiles/{kitchen}", null, Ct)
+        ).EnsureSuccessStatusCode();
+        async Task<HttpStatusCode> ReadAsync() =>
+            (await cook.GetAsync("/establishments", Ct)).StatusCode;
+
+        var none = await ReadAsync();
+        (
+            await SetPermissionsAsync(owner, kitchen, Permissions.Establishments.Read)
+        ).EnsureSuccessStatusCode();
+        var granted = await ReadAsync();
+        (await SetPermissionsAsync(owner, kitchen)).EnsureSuccessStatusCode();
+        var revoked = await ReadAsync();
+        (
+            await SetPermissionsAsync(owner, kitchen, Permissions.Establishments.Read)
+        ).EnsureSuccessStatusCode();
+        var grantedAgain = await ReadAsync();
+        (await owner.DeleteAsync($"/profiles/{kitchen}", Ct)).EnsureSuccessStatusCode();
+        var deleted = await ReadAsync();
+
+        Assert.Equal(
+            [
+                HttpStatusCode.Forbidden,
+                HttpStatusCode.OK,
+                HttpStatusCode.Forbidden,
+                HttpStatusCode.OK,
+                HttpStatusCode.Forbidden,
+            ],
+            [none, granted, revoked, grantedAgain, deleted]
+        );
+    }
+
+    [Fact]
+    public async Task A_row_pointing_at_another_tenants_Lumen_profile_reads_and_writes_nothing()
+    {
+        // The unique index keeps a tenant from claiming a profile another tenant has a row for.
+        // This is the case it cannot see: B's profile has no row, and A's row names it.
+        var (tenantA, subA, ownerA) = await NewTenantAsync();
+        var (tenantB, _, _) = await NewTenantAsync();
+        var loose = await LeaveInLumenAsync(
+            tenantB,
+            "Loose",
+            ProfileNames.CustomDescription,
+            Permissions.Chat.Ask
+        );
+        await ClaimAsync(tenantA, loose);
+        var meA = (await UsersAsync(ownerA)).Single().Id;
+
+        Assert.DoesNotContain(await ProfilesAsync(ownerA), profile => profile.Id == loose);
+        await AssertNotFoundAsync(ownerA.GetAsync($"/profiles/{loose}", Ct), "profile.not_found");
+        await AssertNotFoundAsync(
+            ownerA.PatchAsJsonAsync($"/profiles/{loose}", new { name = "Mine" }, Ct),
+            "profile.not_found"
+        );
+        await AssertNotFoundAsync(
+            SetPermissionsAsync(ownerA, loose, Permissions.Documents.Read),
+            "profile.not_found"
+        );
+        await AssertNotFoundAsync(
+            ownerA.DeleteAsync($"/profiles/{loose}", Ct),
+            "profile.not_found"
+        );
+        await AssertNotFoundAsync(
+            ownerA.PutAsync($"/users/{meA}/profiles/{loose}", null, Ct),
+            "profile.not_found"
+        );
+        foreach (
+            var write in new Func<IProfileRepository, Task>[]
+            {
+                profiles => profiles.RenameAsync(loose, "Mine", Ct),
+                profiles => profiles.SetPermissionsAsync(loose, Permissions.All, Ct),
+                profiles => profiles.DeleteAsync(loose, Ct),
+                profiles => profiles.AssignAsync(Guid.Parse(subA), loose, Ct),
+            }
+        )
+        {
+            await Assert.ThrowsAsync<InvalidOperationException>(() =>
+                TestTenants.InTenantAsync(db.Api, tenantA, services =>
+                    write(services.GetRequiredService<IProfileRepository>())
+                )
+            );
+        }
+
+        var stored = await InLumenAsync(loose);
+        Assert.Equal(ProfileNames.Stored(tenantB, "Loose"), stored.Name);
+        Assert.Equal([Permissions.Chat.Ask], stored.Permissions);
+        await using var session = await Session.BeginAsync(db.ConnectionString("app_core"));
+        Assert.Equal(0L, await session.ScalarAsync<long>(StoredProfiles.HolderCount, loose));
+    }
+
+    [Theory]
+    [InlineData("upper")]
+    [InlineData("braces")]
+    [InlineData("digits")]
+    public async Task A_sub_that_is_not_a_UUID_in_its_canonical_form_holds_nothing(string spelling)
+    {
+        // Another spelling of the Owner's own id: the same Guid to a parser, another user here.
+        var (tenant, sub, owner) = await NewTenantAsync();
+        var id = Guid.Parse(sub);
+        var other = spelling switch
+        {
+            "upper" => sub.ToUpperInvariant(),
+            "braces" => id.ToString("B"),
+            _ => id.ToString("N"),
+        };
+        using var client = Client(tenant, other);
+
+        var me = await client.GetFromJsonAsync<CurrentUserResponse>("/me", Ct);
+        var profiles = await client.GetAsync("/profiles", Ct);
+        var row = (await UsersAsync(owner)).Single(user => !user.IsCurrentUser);
+        var ownerProfile = (await ProfilesAsync(owner)).Single(profile => profile.GrantsAll).Id;
+
+        Assert.Empty(me!.Permissions);
+        Assert.Empty(me.Profiles);
+        Assert.Equal(HttpStatusCode.Forbidden, profiles.StatusCode);
+        Assert.Empty(row.Profiles);
+        await AssertNotFoundAsync(
+            owner.PutAsync($"/users/{row.Id}/profiles/{ownerProfile}", null, Ct),
+            "user.not_found"
+        );
+    }
 }
