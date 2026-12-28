@@ -314,7 +314,7 @@ None of this is built yet. The plan:
 
 ## Engineering decisions
 
-These four decisions shape the rest of the system. The other ten records (the YARP gateway, the outbox, hand-written retrieval, the embedding model, the CQRS dispatcher, chat quotas, the SPA, permissions, the inspection checklist and the broker users) are in [`docs/adr/`](docs/adr/).
+These four decisions shape the rest of the system. The other eleven records (the YARP gateway, the outbox, hand-written retrieval, the embedding model, the CQRS dispatcher, chat quotas, the SPA, permissions, the inspection checklist, the broker users and MCP access) are in [`docs/adr/`](docs/adr/).
 
 | ADR | Decision | Why | Trade-off |
 |---|---|---|---|
@@ -520,7 +520,7 @@ Planned for the phase 3 deploy: `deploy/docker-compose.yml` and `deploy/terrafor
 
 Between phases 2 and 3, a cleanup pass ([#155](https://github.com/KauaVilasBoas/Normetry/issues/155) to [#166](https://github.com/KauaVilasBoas/Normetry/issues/166)) split the API setup, the AppHost, the handlers, the AI service's retrieval and ingestion, and the web screens into named steps and shared helpers. The web app also moves keyboard focus to the new heading whenever an error, a refusal or a missing record replaces the screen.
 
-Phase 3 also adds an MCP server: the .NET core exposes read-only tools (establishments, expiring documents, latest findings) through the official C# MCP SDK, so Claude Desktop can connect straight to the product. A second retrieval adapter, Azure AI Search behind the same interface, will be compared against pgvector by the evals.
+Phase 3 also adds an MCP server: the .NET core exposes read-only tools (establishments, expiring documents, latest findings) through the official C# MCP SDK, so Claude Desktop can connect straight to the product. The endpoint (`/mcp`) and the first tool, `list_establishments`, are in place. A tool is listed and callable only when the caller's profiles grant both the tool's own `mcp.*` permission and the permission of the data it reads, and the token carries the `mcp:tools` scope ([ADR 015](docs/adr/015-lumen-mcp-enforces-mcp-access-over-the-core-permission-store.md)). The OAuth flow for Claude clients and the other tools come next. A second retrieval adapter, Azure AI Search behind the same interface, will be compared against pgvector by the evals.
 
 The MVP leaves out billing, corporate SSO and a mobile app.
 
