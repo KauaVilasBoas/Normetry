@@ -400,6 +400,174 @@ describe("profiles tab", () => {
   });
 });
 
+describe("AI agents group", () => {
+  const tool = "mcp.list_establishments";
+  const catalog = (...more: string[]) => ({
+    "/permissions": { body: [...allPermissions, tool, ...more].map((name) => ({ name })) },
+  });
+  const kitchenWith = (...permissions: string[]) => ({
+    "/profiles/p-kitchen": { body: { ...kitchen, permissions } },
+  });
+  const kitchenPath = { path: "/settings/profiles/p-kitchen" };
+  const note = "Won't work yet: this profile also needs “View establishments”.";
+  const needs =
+    "“List establishments” won't work for AI agents until this profile has “View establishments”.";
+  const met = "“List establishments” no longer needs anything else.";
+
+  it.each([360, 1280])("shows the group last, grants a tool and saves it (%ipx)", async (width) => {
+    const fetch = renderSettings(
+      {
+        ...catalog(),
+        "PUT /profiles/p-kitchen/permissions": {
+          body: { ...kitchen, permissions: ["chat.ask", "establishments.read", tool] },
+        },
+      },
+      { ...kitchenPath, width },
+    );
+    const card = await editor("Kitchen lead");
+    const group = await within(card).findByRole("group", { name: "AI agents" });
+
+    expect(within(card).getAllByRole("group").at(-1)).toBe(group);
+    expect(group).toHaveAccessibleDescription(/^What an AI agent, such as Claude, may do .+MCP/);
+    expect(group.parentElement).toHaveClass("border-t");
+    const box = within(group).getByRole("checkbox", { name: "List establishments" });
+    expect(within(card).getAllByRole("checkbox").at(-1)).toBe(box);
+    expect(box).not.toBeChecked();
+    expect(box).toHaveAccessibleDescription(
+      "Lets the agent see the organization's establishments.",
+    );
+    await expectNoAxeViolations();
+
+    await userEvent.click(within(card).getByRole("checkbox", { name: "View establishments" }));
+    await userEvent.click(box);
+    expect(within(card).queryByText(note)).toBeNull();
+    expect(screen.queryByText(needs)).toBeNull();
+    await userEvent.click(within(card).getByRole("button", { name: "Save changes" }));
+
+    expect(await screen.findByText("Kitchen lead saved.")).toBeInTheDocument();
+    expect(sentJson(fetch, "PUT")).toEqual({
+      permissions: ["chat.ask", "establishments.read", tool],
+    });
+    expect(box).toBeChecked();
+    expect(within(card).queryByText("Unsaved changes")).toBeNull();
+  });
+
+  it("says what a granted tool still needs, following the draft, and announces it", async () => {
+    renderSettings(catalog(), kitchenPath);
+    const card = await editor("Kitchen lead");
+    const user = userEvent.setup();
+    const box = await within(card).findByRole("checkbox", { name: "List establishments" });
+    const view = within(card).getByRole("checkbox", { name: "View establishments" });
+    expect(within(card).queryByText(note)).toBeNull();
+
+    box.focus();
+    await user.keyboard(" ");
+    expect(within(card).getByText(note)).toBeVisible();
+    expect(box).toHaveFocus();
+    expect(box).toHaveAccessibleDescription(
+      `Lets the agent see the organization's establishments. ${note}`,
+    );
+    expect(view).not.toBeChecked();
+    expect(screen.getByText(needs).parentElement).toHaveAttribute("aria-live", "polite");
+    expect(within(card).queryByRole("alert")).toBeNull();
+    await expectNoAxeViolations();
+
+    await user.click(view);
+    expect(within(card).queryByText(note)).toBeNull();
+    expect(screen.getByText(met)).toBeInTheDocument();
+    await user.click(view);
+    expect(within(card).getByText(note)).toBeVisible();
+    expect(box).toBeChecked();
+    expect(screen.getAllByText(needs)).toHaveLength(2);
+
+    await user.click(box);
+    expect(within(card).queryByText(note)).toBeNull();
+    expect(screen.getAllByText(met)).toHaveLength(1);
+    expect(within(card).getByRole("button", { name: "Save changes" })).toHaveAttribute(
+      "aria-disabled",
+      "true",
+    );
+  });
+
+  it.each([360, 1280])(
+    "is read-only without profiles.manage, with the note for the saved set (%ipx)",
+    async (width) => {
+      renderSettings(
+        { ...catalog(), ...kitchenWith("chat.ask", tool), "/me": { body: readOnly } },
+        { ...kitchenPath, width },
+      );
+      const card = await editor("Kitchen lead");
+      const group = await within(card).findByRole("group", { name: "AI agents" });
+
+      expect(within(group).getByText("List establishments").textContent).toBe(
+        "Granted: List establishments",
+      );
+      expect(within(group).getByText(note)).toBeVisible();
+      expect(within(group).getByText(/^What an AI agent/)).toBeVisible();
+      expect(within(card).queryByRole("checkbox")).toBeNull();
+      expect(within(card).queryByRole("button")).toBeNull();
+      await expectNoAxeViolations();
+    },
+  );
+
+  it("shows no note on a tool that is not granted", async () => {
+    renderSettings({ ...catalog(), "/me": { body: readOnly } }, kitchenPath);
+
+    const group = await within(await editor("Kitchen lead")).findByRole("group", {
+      name: "AI agents",
+    });
+    expect(within(group).getByText("List establishments").textContent).toBe(
+      "Not granted: List establishments",
+    );
+    expect(within(group).queryByText(note)).toBeNull();
+  });
+
+  it("shows every tool granted on Owner, never a note, whatever its list says", async () => {
+    renderSettings({
+      ...catalog("mcp.some_new_tool_name"),
+      "/profiles/p-owner": { body: { ...owner, permissions: [] } },
+    });
+    const group = await within(await editor("Owner")).findByRole("group", { name: "AI agents" });
+
+    expect(within(group).getByText("List establishments").textContent).toBe(
+      "Granted: List establishments",
+    );
+    expect(within(group).getByText("mcp.some_new_tool_name").textContent).toBe(
+      "Granted: mcp.some_new_tool_name",
+    );
+    expect(within(group).queryByText(/Won't work yet/)).toBeNull();
+    expect(within(group).queryByRole("checkbox")).toBeNull();
+    await expectNoAxeViolations();
+  });
+
+  it("shows an unknown tool as sent, with no description and no note", async () => {
+    renderSettings(
+      { ...catalog("mcp.some_new_tool_name"), ...kitchenWith("mcp.some_new_tool_name") },
+      { ...kitchenPath, width: 360 },
+    );
+    const group = await within(await editor("Kitchen lead")).findByRole("group", {
+      name: "AI agents",
+    });
+
+    const unknown = within(group).getByRole("checkbox", { name: "mcp.some_new_tool_name" });
+    expect(unknown).toBeChecked();
+    expect(unknown).toHaveAccessibleDescription("");
+    expect(within(group).getByText("mcp.some_new_tool_name")).toHaveClass("break-words");
+    expect(within(group).queryByText(/Won't work yet/)).toBeNull();
+    await expectNoAxeViolations();
+  });
+
+  it("does not render without an mcp permission in the catalog", async () => {
+    renderSettings({}, kitchenPath);
+    const card = await editor("Kitchen lead");
+
+    await within(card).findByRole("group", { name: "Profiles" });
+    expect(within(card).queryByRole("group", { name: "AI agents" })).toBeNull();
+    expect(within(card).queryByText(/^What an AI agent/)).toBeNull();
+    expect(card.querySelector("fieldset")?.parentElement?.querySelector(".border-t")).toBeNull();
+  });
+});
+
 describe("lost permissions and /me failures", () => {
   const meCalls = (fetch: ReturnType<typeof stubApi>) =>
     fetch.mock.calls.filter(([input]) => input === "/api/me").length;

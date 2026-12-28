@@ -29,7 +29,7 @@ import { copy, format } from "../copy";
 import { paths } from "../routes";
 import { useFormDialog, type Submitted } from "../ui/dialogs";
 import { focusById, useFieldErrorFocus } from "../ui/focus";
-import { sameSet, togglePermission } from "./profiles";
+import { missingChanges, sameSet, togglePermission } from "./profiles";
 
 export const EDITOR_TITLE_ID = "profile-title";
 
@@ -85,7 +85,11 @@ export function useProfileEditor({
 
   // Only the checkboxes call it, and they show once the catalog has loaded.
   const toggle = (permission: string, checked: boolean) => {
-    if (catalog.data) setDraft(togglePermission(granted, permission, checked, catalog.data));
+    if (!catalog.data) return;
+    const next = togglePermission(granted, permission, checked, catalog.data);
+    setDraft(next);
+    // A note that appears or goes is not re-announced as the checkbox's description.
+    missingChanges(catalog.data, granted, next).forEach((line) => announce(line));
   };
 
   const save = async () => {

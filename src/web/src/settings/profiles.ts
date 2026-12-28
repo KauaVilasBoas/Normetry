@@ -1,3 +1,4 @@
+import { permissions } from "../api/contract";
 import type { ProfileListItem } from "../api/profiles";
 import type { ProfileSummary } from "../api/queries";
 import { copy, format, locale } from "../copy";
@@ -41,7 +42,58 @@ export function groupPermissions(catalog: string[]) {
     const area = areaOf(name);
     areas.set(area, [...(areas.get(area) ?? []), name]);
   }
-  return [...areas].map(([area, names]) => ({ area, legend: copy.areas[area] ?? area, names }));
+  return [...areas].map(([area, names]) => ({
+    area,
+    legend: copy.areas[area] ?? area,
+    description: copy.areaDescriptions[area],
+    names,
+  }));
+}
+
+/** The area of the AI agents' tools, the one group the editor sets apart with a divider. */
+export const agentArea = areaOf(permissions.mcp.listEstablishments);
+
+// The data permissions a tool reads with: granting the tool does not grant them.
+const toolRequirements: Record<string, string[] | undefined> = {
+  [permissions.mcp.listEstablishments]: [permissions.establishments.read],
+};
+
+/** What a granted tool still needs; nothing for a tool that is not granted or not known. */
+export function missingFor(tool: string, granted: string[]): string[] {
+  if (!granted.includes(tool)) return [];
+  return (toolRequirements[tool] ?? []).filter((name) => !granted.includes(name));
+}
+
+const quoted = (name: string) =>
+  format(copy.profiles.quoted, { name: copy.permissions[name]?.label ?? name });
+const quotedList = (names: string[]) =>
+  new Intl.ListFormat(locale, { type: "conjunction" }).format(names.map(quoted));
+
+/** The note on a granted tool's row while it misses a permission. */
+export function missingNote(tool: string, granted: string[]): string | undefined {
+  const missing = missingFor(tool, granted);
+  return missing.length > 0
+    ? format(copy.profiles.needs, { permissions: quotedList(missing) })
+    : undefined;
+}
+
+/**
+ * What to announce when a toggle takes the granted set from `before` to `after`: a tool that
+ * starts missing something, or stops while still granted. The toggle may be in another group.
+ */
+export function missingChanges(catalog: string[], before: string[], after: string[]): string[] {
+  return catalog.flatMap((tool) => {
+    const was = missingFor(tool, before);
+    const now = missingFor(tool, after);
+    if (was.length === 0 && now.length > 0)
+      return format(copy.profiles.needsAnnounce, {
+        tool: quoted(tool),
+        permissions: quotedList(now),
+      });
+    if (was.length > 0 && now.length === 0 && after.includes(tool))
+      return format(copy.profiles.needsMet, { tool: quoted(tool) });
+    return [];
+  });
 }
 
 /**

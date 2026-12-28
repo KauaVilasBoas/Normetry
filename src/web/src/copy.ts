@@ -174,6 +174,10 @@ export const copy = {
     deleteConfirm: "Delete",
     deleteError: "Couldn't delete the profile. Try again.",
     deleted: "“{name}” deleted.",
+    quoted: "“{name}”",
+    needs: "Won't work yet: this profile also needs {permissions}.",
+    needsAnnounce: "{tool} won't work for AI agents until this profile has {permissions}.",
+    needsMet: "{tool} no longer needs anything else.",
   },
   /** Permission areas (the prefix before the dot); an unknown area shows as sent. */
   areas: {
@@ -182,6 +186,11 @@ export const copy = {
     inspections: "Simulated Inspection",
     chat: "Ask the Regulation",
     profiles: "Profiles",
+    mcp: "AI agents",
+  } as Record<string, string | undefined>,
+  /** The line under an area's legend, for the areas that need one. */
+  areaDescriptions: {
+    mcp: "What an AI agent, such as Claude, may do on behalf of a person with this profile once they connect it to Normetry (through MCP). The agent never gets more than the person has.",
   } as Record<string, string | undefined>,
   /** In editor order; an unknown permission shows its name as sent, with no description. */
   permissions: {
@@ -228,6 +237,10 @@ export const copy = {
     "profiles.manage": {
       label: "Manage profiles",
       description: "Create, change and delete profiles, and give them to people.",
+    },
+    "mcp.list_establishments": {
+      label: "List establishments",
+      description: "Lets the agent see the organization's establishments.",
     },
   } as Record<string, { label: string; description: string } | undefined>,
   users: {
