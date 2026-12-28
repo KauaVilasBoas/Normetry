@@ -1,6 +1,8 @@
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Authorization.Policy;
 using Microsoft.Extensions.Options;
+using ModelContextProtocol.Server;
+using Normetry.Api.Mcp;
 using Normetry.Application.Identity.GetCurrentUserPermissions;
 using Normetry.BuildingBlocks.Cqrs;
 using Normetry.BuildingBlocks.Results;
@@ -46,11 +48,12 @@ internal sealed class PermissionPolicyProvider(IOptions<AuthorizationOptions> op
 }
 
 /// <summary>
-/// Loads the caller's permissions once per authorization, under the request's tenant transaction
-/// (RLS), and meets every <see cref="PermissionRequirement"/> they cover. It only reads: the user
+/// Loads the caller's permissions once per authorization (once per request for an MCP request),
+/// under the request's tenant transaction (RLS), and meets every <see cref="PermissionRequirement"/> they cover. It only reads: the user
 /// row is created by <c>/me</c>, which the web app calls first at sign-in.
 /// </summary>
-internal sealed class PermissionHandler(IDispatcher dispatcher) : IAuthorizationHandler
+internal sealed class PermissionHandler(IDispatcher dispatcher, RequestPermissions mcpPermissions)
+    : IAuthorizationHandler
 {
     public async Task HandleAsync(AuthorizationHandlerContext context)
     {
@@ -63,15 +66,22 @@ internal sealed class PermissionHandler(IDispatcher dispatcher) : IAuthorization
         }
 
         var http = context.Resource as HttpContext;
-        var permissions = await dispatcher.QueryAsync(
-            new GetCurrentUserPermissionsQuery(),
-            http?.RequestAborted ?? default
-        );
+        // An MCP request checks a tool here and in Lumen's handler, and a listing checks every
+        // tool, so those share one load (RequestPermissions).
+        var permissions =
+            context.Resource is MessageContext
+                ? await mcpPermissions.GetAsync(default)
+                : (
+                    await dispatcher.QueryAsync(
+                        new GetCurrentUserPermissionsQuery(),
+                        http?.RequestAborted ?? default
+                    )
+                ).Value;
         // The gateway reads the same set (AiGateway), so it never loads it a second time.
-        http?.Features.Set(new CallerPermissions(permissions.Value));
+        http?.Features.Set(new CallerPermissions(permissions));
         foreach (var requirement in pending)
         {
-            if (requirement.AnyOf.Any(permissions.Value.Contains))
+            if (requirement.AnyOf.Any(permissions.Contains))
             {
                 context.Succeed(requirement);
             }
