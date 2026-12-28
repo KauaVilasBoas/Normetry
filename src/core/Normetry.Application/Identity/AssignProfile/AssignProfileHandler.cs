@@ -16,7 +16,11 @@ internal sealed class AssignProfileHandler(IUserRepository users, IProfileReposi
         {
             return IdentityErrors.UserNotFound;
         }
-        if (await profiles.GetAsync(request.ProfileId, cancellationToken) is null)
+        // Locked before it is read, so a delete at the same moment ends as not found here.
+        if (
+            !await profiles.LockAsync(request.ProfileId, cancellationToken)
+            || await profiles.GetAsync(request.ProfileId, cancellationToken) is null
+        )
         {
             return IdentityErrors.ProfileNotFound;
         }
