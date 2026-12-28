@@ -111,7 +111,7 @@ The breakpoint is `md`, 768px, the same as `media.list` in chat. Main scrolls, u
 - **Editing permissions** changes a local draft. Save sends the whole set in one request.
   - Save is `aria-disabled`, still focusable, when the draft matches the saved set or a save is running.
   - Switching profile or leaving the page discards the draft without a prompt. There are at most 8 checkboxes, so redoing them is cheap.
-- **Owner** shows the Owner note and the read-only rows, all granted. It has no Rename, no Delete and no footer.
+- **Owner** shows the Owner note and the read-only rows, all granted (from `grantsAll`, whatever the `permissions` array lists). It has no Rename, no Delete and no footer.
 - **Manager and Auditor** have editable checkboxes but no Rename and no Delete (see §9).
 - **Without `profiles.manage`** every profile is read-only. "New profile", the Profiles menu buttons and the footer are all hidden.
 - **New profile** opens the name dialog. On success the new profile opens in the editor with no permissions, focus moves to its heading, and a message is announced.
