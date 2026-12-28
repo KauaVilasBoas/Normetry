@@ -5,6 +5,7 @@ using Microsoft.Extensions.Options;
 using Normetry.Application.Identity;
 using Normetry.BuildingBlocks.Results;
 using Normetry.Domain.Identity;
+using LumenPolicy = Lumen.Authorization.AspNetCore.LumenPolicy;
 using LumenPolicyProvider = Lumen.Authorization.AspNetCore.PermissionPolicyProvider;
 
 namespace Normetry.Api.Auth;
@@ -17,13 +18,15 @@ public sealed record PermissionRequirement(IReadOnlyList<string> AnyOf) : IAutho
 /// <see cref="HasPermissionAttribute"/> or a YARP route) into <see cref="Policies.Tenant"/> plus a
 /// <see cref="PermissionRequirement"/>. A name outside the catalog throws, so a typo cannot become
 /// a check nobody passes. It is the one policy provider of the API (a second registration would
-/// replace it), so every other name goes to Lumen's provider, which serves the configured
-/// policies (<see cref="Policies.Tenant"/>) first and then its own <c>Lumen:{code}</c> names.
+/// replace it): it serves the configured policies (<see cref="Policies.Tenant"/>) itself and
+/// passes only Lumen's own names (<c>Lumen</c>, <c>Lumen:{code}</c>) to Lumen's provider.
 /// </summary>
 internal sealed class PermissionPolicyProvider(IOptions<AuthorizationOptions> options)
     : DefaultAuthorizationPolicyProvider(options)
 {
     private readonly AuthorizationOptions options = options.Value;
+    private const string LumenPrefix = LumenPolicy.Default + ":";
+
     private readonly LumenPolicyProvider lumen = new(options);
 
     // The policy for a name never changes, so endpoints may cache it.
@@ -33,7 +36,16 @@ internal sealed class PermissionPolicyProvider(IOptions<AuthorizationOptions> op
     {
         if (!policyName.StartsWith(HasPermissionAttribute.PolicyPrefix, StringComparison.Ordinal))
         {
-            return await lumen.GetPolicyAsync(policyName);
+            // Lumen's provider would turn any name with a dot into a permission policy without
+            // the tenant, so a typo ("chat.ask" for "permission:chat.ask") would pass as one.
+            // Only its own names go to it; any other unknown name is no policy, and fails loudly.
+            return await base.GetPolicyAsync(policyName)
+                ?? (
+                    policyName == LumenPolicy.Default
+                    || policyName.StartsWith(LumenPrefix, StringComparison.Ordinal)
+                        ? await lumen.GetPolicyAsync(policyName)
+                        : null
+                );
         }
 
         var anyOf = policyName[HasPermissionAttribute.PolicyPrefix.Length..]
