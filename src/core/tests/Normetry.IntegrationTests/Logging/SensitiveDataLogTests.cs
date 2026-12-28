@@ -1,5 +1,3 @@
-using System.Collections;
-using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Net;
 using System.Net.Http.Json;
@@ -8,7 +6,6 @@ using System.Text.Json;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
-using Microsoft.Extensions.Logging;
 using Normetry.Application.Abstractions;
 using Normetry.Application.Documents;
 using Normetry.Application.Inspections;
@@ -47,21 +44,9 @@ public sealed class SensitiveDataLogTests
     [Fact]
     public async Task Uploads_and_status_and_inspection_events_log_no_document_data()
     {
-        var logs = new CapturingLoggerProvider();
-        var tags = new ConcurrentQueue<string>();
-        using var listener = new ActivityListener
-        {
-            ShouldListenTo = _ => true,
-            Sample = (ref ActivityCreationOptions<ActivityContext> _) =>
-                ActivitySamplingResult.AllDataAndRecorded,
-            ActivityStopped = activity => tags.Enqueue(Describe(activity)),
-        };
-        ActivitySource.AddActivityListener(listener);
-        // Every level, Trace included, whatever appsettings.json filters out.
+        using var logs = new LogCapture();
         await using var api = db.Api.WithWebHostBuilder(builder =>
-            builder.ConfigureLogging(logging =>
-                logging.AddProvider(logs).AddFilter<CapturingLoggerProvider>(null, LogLevel.Trace)
-            )
+            builder.ConfigureLogging(logs.Attach)
         );
 
         // An upload whose title and file name hold the marker, then two refused ones.
@@ -216,14 +201,14 @@ public sealed class SensitiveDataLogTests
         Assert.DoesNotContain(logs.Lines, line =>
             line.Contains("Quolmsby", StringComparison.OrdinalIgnoreCase)
         );
-        Assert.DoesNotContain(tags, tag =>
+        Assert.DoesNotContain(logs.Tags, tag =>
             tag.Contains("Quolmsby", StringComparison.OrdinalIgnoreCase)
         );
         // The capture works: the handlers logged, and the consumer's span got the tenant.
         Assert.Contains(logs.Lines, line => line.Contains("UploadDocumentCommand handled"));
         Assert.Contains(logs.Lines, line => line.Contains("is refused"));
         Assert.Contains(logs.Lines, line => line.Contains("Dead-lettering"));
-        Assert.Contains(tags, tag => tag.Contains($"normetry.tenant_id={completed.Tenant}"));
+        Assert.Contains(logs.Tags, tag => tag.Contains($"normetry.tenant_id={completed.Tenant}"));
     }
 
     private static async Task<Guid> StartAsync(
@@ -315,68 +300,4 @@ public sealed class SensitiveDataLogTests
                 ),
             ]
         );
-
-    private static string Describe(Activity activity) =>
-        string.Join(
-            " | ",
-            [
-                activity.DisplayName,
-                activity.OperationName,
-                activity.StatusDescription ?? "",
-                .. activity.TagObjects.Select(tag => $"{tag.Key}={Describe(tag.Value)}"),
-                .. activity.Events.SelectMany(@event =>
-                    @event
-                        .Tags.Select(tag => $"{tag.Key}={Describe(tag.Value)}")
-                        .Prepend(@event.Name)
-                ),
-                .. activity.Baggage.Select(item => $"{item.Key}={item.Value}"),
-            ]
-        );
-
-    /// <summary>A value as an exporter would write it, collections and structured fields included.</summary>
-    private static string Describe(object? value) =>
-        value switch
-        {
-            null => "",
-            string text => text,
-            IEnumerable<KeyValuePair<string, object?>> fields => string.Join(
-                ", ",
-                fields.Select(field => $"{field.Key}={Describe(field.Value)}")
-            ),
-            IEnumerable items => string.Join(", ", items.Cast<object?>().Select(Describe)),
-            _ => value.ToString() ?? "",
-        };
-
-    /// <summary>Every log line with its message, structured fields, scopes and exception.</summary>
-    private sealed class CapturingLoggerProvider : ILoggerProvider
-    {
-        public ConcurrentQueue<string> Lines { get; } = new();
-
-        public ILogger CreateLogger(string categoryName) => new Logger(categoryName, Lines);
-
-        public void Dispose() { }
-
-        private sealed class Logger(string category, ConcurrentQueue<string> lines) : ILogger
-        {
-            public IDisposable? BeginScope<TState>(TState state)
-                where TState : notnull
-            {
-                lines.Enqueue($"{category} scope {Describe(state)}");
-                return null;
-            }
-
-            public bool IsEnabled(LogLevel logLevel) => true;
-
-            public void Log<TState>(
-                LogLevel logLevel,
-                EventId eventId,
-                TState state,
-                Exception? exception,
-                Func<TState, Exception?, string> formatter
-            ) =>
-                lines.Enqueue(
-                    $"{category} {formatter(state, exception)} | {Describe(state)} | {exception}"
-                );
-        }
-    }
 }
