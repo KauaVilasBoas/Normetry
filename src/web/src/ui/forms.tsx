@@ -4,16 +4,18 @@ import { useFileDrop } from "./drop";
 
 /**
  * Native checkbox in a 44px label row; the description is its accessible description, followed
- * by whatever `aria-describedby` adds (a badge outside the row).
+ * by the `note` (what a granted row still needs) and whatever `aria-describedby` adds (a badge
+ * outside the row).
  */
 export function Checkbox({
   label,
   description,
+  note,
   "aria-describedby": describedBy,
   ...input
-}: Omit<ComponentProps<"input">, "type"> & { label: string; description?: string }) {
+}: Omit<ComponentProps<"input">, "type"> & { label: string; description?: string; note?: string }) {
   const id = useId();
-  const describedByIds = [description && `${id}-description`, describedBy]
+  const describedByIds = [description && `${id}-description`, note && `${id}-note`, describedBy]
     .filter(Boolean)
     .join(" ");
   return (
@@ -25,7 +27,7 @@ export function Checkbox({
         className="mt-0.5 size-4 shrink-0 accent-mint"
         {...input}
       />
-      <CheckboxText id={id} label={label} description={description} />
+      <CheckboxText id={id} label={label} description={description} note={note} />
     </label>
   );
 }
@@ -40,12 +42,14 @@ export function ReadOnlyCheckbox({
   state,
   label,
   description,
+  note,
   dimUnchecked = true,
 }: {
   checked: boolean;
   state: string;
   label: string;
   description?: string;
+  note?: string;
   dimUnchecked?: boolean;
 }) {
   const id = useId();
@@ -61,6 +65,7 @@ export function ReadOnlyCheckbox({
         state={state}
         label={label}
         description={description}
+        note={note}
         muted={dimUnchecked && !checked}
       />
     </div>
@@ -72,19 +77,21 @@ function CheckboxText({
   state,
   label,
   description,
+  note,
   muted = false,
 }: {
   id: string;
   state?: string;
   label: string;
   description?: string;
+  note?: string;
   muted?: boolean;
 }) {
   return (
     <span className="min-w-0">
       <span
         id={`${id}-label`}
-        className={`block text-body font-medium ${muted ? "text-text-secondary" : ""}`}
+        className={`block text-body font-medium break-words ${muted ? "text-text-secondary" : ""}`}
       >
         {state && <span className="sr-only">{state} </span>}
         {label}
@@ -92,6 +99,15 @@ function CheckboxText({
       {description && (
         <span id={`${id}-description`} className="block text-small text-text-secondary">
           {description}
+        </span>
+      )}
+      {note && (
+        <span
+          id={`${id}-note`}
+          className="mt-1 flex items-start gap-1.5 text-small text-text-primary"
+        >
+          <CircleAlert aria-hidden="true" className="size-4 shrink-0 text-text-secondary" />
+          {note}
         </span>
       )}
     </span>
