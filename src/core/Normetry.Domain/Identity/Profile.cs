@@ -55,9 +55,9 @@ public sealed class Profile
 
     /// <summary>
     /// The system profile for <paramref name="systemKey"/>: Owner (every permission), Manager
-    /// (every permission but <c>profiles.manage</c>) or Auditor (read and ask). Created in the
-    /// transaction that creates the tenant, or by the startup step for a tenant that lacks it;
-    /// never by a migration.
+    /// (every permission but <c>profiles.manage</c> and the <c>mcp</c> area) or Auditor (read and
+    /// ask). Created in the transaction that creates the tenant, or by the startup step for a
+    /// tenant that lacks it; never by a migration.
     /// </summary>
     public static Profile CreateSystem(Guid tenantId, string systemKey)
     {
@@ -90,7 +90,10 @@ public sealed class Profile
             SystemKeys.Owner => [],
             SystemKeys.Manager =>
             [
-                .. Permissions.All.Where(name => name != Permissions.Profiles.Manage),
+                .. Permissions.All.Where(name =>
+                    name != Permissions.Profiles.Manage
+                    && Permissions.AreaOf(name) != Permissions.Mcp.Area
+                ),
             ],
             SystemKeys.Auditor =>
             [

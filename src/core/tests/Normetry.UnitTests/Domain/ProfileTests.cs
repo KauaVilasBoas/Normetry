@@ -25,9 +25,16 @@ public sealed class ProfileTests
         Assert.False(manager.GrantsAll);
         Assert.Equal(
             Permissions
-                .All.Where(name => name != Permissions.Profiles.Manage)
+                .All.Where(name =>
+                    name != Permissions.Profiles.Manage
+                    && name != Permissions.Mcp.ListEstablishments
+                )
                 .Order(StringComparer.Ordinal),
             Granted(manager)
+        );
+        // What an AI agent may do is granted by an administrator, never by default.
+        Assert.DoesNotContain(Granted(manager).Concat(Granted(auditor)), name =>
+            Permissions.AreaOf(name) == Permissions.Mcp.Area
         );
         Assert.Equal(
             [
@@ -62,6 +69,8 @@ public sealed class ProfileTests
         new[] { "establishments.manage", "establishments.read", "profiles.manage", "profiles.read" }
     )]
     [InlineData(new[] { "chat.ask" }, new[] { "chat.ask" })]
+    // An MCP tool permission brings no data permission: the tool then stays out of reach.
+    [InlineData(new[] { "mcp.list_establishments" }, new[] { "mcp.list_establishments" })]
     [InlineData(new string[0], new string[0])]
     public void Setting_permissions_adds_the_read_each_area_implies(
         string[] given,
