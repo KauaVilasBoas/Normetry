@@ -2,12 +2,9 @@ using System.Security.Claims;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization;
-using Lumen.Authorization;
-using Lumen.Authorization.AspNetCore;
 using Lumen.Authorization.Contracts;
 using Lumen.Mcp;
 using Lumen.Modularity;
-using Microsoft.AspNetCore.Authorization;
 using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
@@ -18,8 +15,9 @@ namespace Normetry.Api.Mcp;
 /// <summary>
 /// The MCP server at <c>/mcp</c> (ADR 015): streamable HTTP, stateless, so a tool runs in the
 /// request's scope with the caller, the tenant transaction and RLS of any other endpoint.
-/// Lumen.Mcp enforces access (permission, scope, audit, fail-closed startup) and reads the
-/// permissions from the ADR 012 store in schema <c>core</c>; its own store is not used.
+/// Lumen.Mcp enforces access (permission, scope, audit, fail-closed startup) over the store of
+/// Lumen.Authorization (ADR 016), which <see cref="AuthSetup"/> wires to the token's <c>sub</c>
+/// and tenant.
 /// </summary>
 internal static class McpSetup
 {
@@ -42,7 +40,6 @@ internal static class McpSetup
 
     public static WebApplicationBuilder AddMcp(this WebApplicationBuilder builder)
     {
-        AddLumenEnforcement(builder.Services);
         McpPayloadLogGuard.Add(builder.Services);
         // The audit handler (ToolCallAuditLog) is found in this assembly.
         builder.Services.AddEventBus(typeof(McpSetup).Assembly);
@@ -113,23 +110,4 @@ internal static class McpSetup
             }
             await next(context, cancellationToken);
         };
-
-    /// <summary>
-    /// Lumen's handler for <c>[RequirePermission]</c>, answered from the caller's profiles. Not
-    /// <c>AddLumenAuthorization</c>: that brings Lumen's own schema, migrations and a policy
-    /// provider that would replace <see cref="PermissionPolicyProvider"/>.
-    /// </summary>
-    private static void AddLumenEnforcement(IServiceCollection services)
-    {
-        // The handler and the audit read the user id from this claim. MapInboundClaims is off,
-        // so it is "sub".
-        services.Configure<LumenAuthorizationOptions>(options =>
-            options.UserIdClaimType = JwtClaimNames.Subject
-        );
-        services.AddSingleton<IUserIdAccessor, ClaimsUserIdAccessor>();
-        services.AddSingleton<ITenantScopeAccessor, TokenTenantScope>();
-        services.AddScoped<RequestPermissions>();
-        services.AddScoped<IUserPermissionService, ProfilePermissionService>();
-        services.AddScoped<IAuthorizationHandler, PermissionAuthorizationHandler>();
-    }
 }

@@ -1,5 +1,4 @@
 using Microsoft.EntityFrameworkCore;
-using Normetry.Application.Identity;
 using Normetry.Application.Inspections;
 using Normetry.BuildingBlocks.Cqrs;
 using Normetry.BuildingBlocks.Results;
@@ -25,7 +24,6 @@ internal sealed class TransactionBehavior<TRequest, TResult>(
     // Unique indexes whose violation is an expected refusal, by name.
     private static readonly Dictionary<string, Error> UniqueRefusals = new()
     {
-        [ProfileConfiguration.NameIndex] = IdentityErrors.NameTaken,
         [InspectionConfiguration.InFlightIndex] = InspectionErrors.Running,
     };
 

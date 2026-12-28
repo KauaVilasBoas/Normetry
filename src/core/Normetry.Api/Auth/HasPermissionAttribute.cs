@@ -4,8 +4,8 @@ namespace Normetry.Api.Auth;
 
 /// <summary>
 /// Requires a permission of the catalog (<c>Normetry.Domain.Identity.Permissions</c>) on top of
-/// <see cref="Policies.Tenant"/>. The caller has it when one of their profiles grants it, read from
-/// the core database on each request (<see cref="PermissionHandler"/>). One attribute naming
+/// <see cref="Policies.Tenant"/>. The caller has it when one of the profiles they hold in the
+/// token's tenant grants it, which Lumen.Authorization answers (<see cref="PermissionHandler"/>). One attribute naming
 /// several permissions needs any one of them (the handler then shows only what each covers);
 /// several attributes all apply. Every controller action carries one, or <c>[AllowAnonymous]</c>;
 /// <c>AuthConfigurationTests</c> checks it.

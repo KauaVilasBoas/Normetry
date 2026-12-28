@@ -1,8 +1,9 @@
 namespace Normetry.Application.Identity;
 
 /// <summary>
-/// Users of the current tenant and what their profiles grant. Row-level security scopes every
-/// call to the tenant of the request's transaction, so another tenant's users do not exist here.
+/// Users of the current tenant (<c>core.users</c>). Row-level security scopes every call to the
+/// tenant of the request's transaction, so another tenant's users do not exist here. What a user
+/// holds and may do is in <see cref="IProfileRepository"/>.
 /// </summary>
 public interface IUserRepository
 {
@@ -18,31 +19,14 @@ public interface IUserRepository
         CancellationToken cancellationToken
     );
 
-    /// <summary>
-    /// Every permission the user's profiles grant, ordered by name: the whole catalog for an
-    /// Owner. Empty for an unknown user or one with no profiles.
-    /// </summary>
-    Task<IReadOnlyList<string>> GetPermissionsAsync(
-        string sub,
-        CancellationToken cancellationToken
-    );
-
-    /// <summary>The profiles the user holds, ordered by name. Empty for an unknown user.</summary>
-    Task<IReadOnlyList<ProfileSummary>> GetProfilesAsync(
-        string sub,
-        CancellationToken cancellationToken
-    );
+    /// <summary>Every user of the tenant, ordered by display name.</summary>
+    Task<IReadOnlyList<UserRow>> ListAsync(CancellationToken cancellationToken);
 
     /// <summary>
-    /// Every user of the tenant with their profiles, ordered by display name. The one whose
-    /// <c>sub</c> is <paramref name="callerSub"/> is marked as the current user.
+    /// The user's <c>sub</c> as the id profiles are assigned to. None for an unknown user, or for
+    /// one whose <c>sub</c> is not a UUID: such a user cannot hold a profile (ADR 016).
     /// </summary>
-    Task<IReadOnlyList<UserResponse>> ListAsync(
-        string callerSub,
-        CancellationToken cancellationToken
-    );
-
-    Task<bool> ExistsAsync(Guid id, CancellationToken cancellationToken);
+    Task<Guid?> FindSubjectAsync(Guid id, CancellationToken cancellationToken);
 
     /// <summary>The <c>core.users</c> id of the user with <paramref name="sub"/>, or none.</summary>
     Task<Guid?> FindIdAsync(string sub, CancellationToken cancellationToken);
@@ -58,13 +42,7 @@ public interface IUserRepository
         IEnumerable<Guid> ids,
         CancellationToken cancellationToken
     );
-
-    /// <summary>Gives the user the profile; nothing changes when they already hold it.</summary>
-    Task AssignAsync(Guid userId, Guid profileId, CancellationToken cancellationToken);
-
-    /// <summary>Takes the profile from the user; nothing changes when they do not hold it.</summary>
-    Task UnassignAsync(Guid userId, Guid profileId, CancellationToken cancellationToken);
-
-    /// <summary>The ids of the users who hold the profile.</summary>
-    Task<IReadOnlyList<Guid>> ListHoldersAsync(Guid profileId, CancellationToken cancellationToken);
 }
+
+/// <summary>A row of <c>core.users</c>.</summary>
+public sealed record UserRow(Guid Id, string Sub, string? DisplayName, string? Email);

@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Normetry.Application.Identity;
 using Normetry.Domain.Establishments;
 using Normetry.Domain.Identity;
 using Normetry.Domain.Tenancy;
@@ -13,10 +14,12 @@ namespace Normetry.Infrastructure.Persistence;
 /// when the API starts in Development, each in one transaction with its system profiles (Owner,
 /// Manager, Auditor), its demo users and their profiles, and its demo establishments, one per
 /// jurisdiction across the two. For a tenant that exists, it is also the startup step that adds
-/// the system profiles it lacks and the inspection permissions its system profiles predate. Idempotent: a tenant, system profile, user (by <c>sub</c>) or
+/// the system profiles it lacks. Idempotent: a tenant, system profile, user (by <c>sub</c>) or
 /// establishment name that exists is left alone. It connects as <c>app_core</c> like any request,
 /// scoped to each tenant: the <c>core.tenants</c> policies let a session read and insert only its
-/// own row, so no owner role or RLS bypass is involved.
+/// own row, so no owner role or RLS bypass is involved. Profiles and assignments go through
+/// <see cref="IProfileRepository"/> like a request's, so Lumen saves them at once (ADR 016): a
+/// start that fails halfway leaves nothing the next start does not pick up.
 /// </summary>
 public sealed class DemoTenantSeed(
     IServiceScopeFactory scopes,
@@ -24,10 +27,6 @@ public sealed class DemoTenantSeed(
     ILogger<DemoTenantSeed> logger
 ) : IHostedService
 {
-    private static readonly string InspectionsArea = Permissions.AreaOf(
-        Permissions.Inspections.Read
-    );
-
     // Same ids as the tenant_id attributes and the user ids in deploy/keycloak/normetry-realm.json,
     // so the token's sub finds its row.
     internal static readonly DemoTenant[] Tenants =
@@ -86,12 +85,13 @@ public sealed class DemoTenantSeed(
             // one transaction under its tenant.
             await using var scope = TenantScope.Open(scopes, logger, tenant.Id);
             var db = scope.Services.GetRequiredService<CoreDbContext>();
+            var profiles = scope.Services.GetRequiredService<IProfileRepository>();
             await using var transaction = await db.Database.BeginTransactionAsync(
                 cancellationToken
             );
             await EnsureTenantRowAsync(db, tenant, cancellationToken);
-            var profiles = await EnsureSystemProfilesAsync(db, tenant, cancellationToken);
-            await EnsureDemoUsersAsync(db, tenant, profiles, cancellationToken);
+            var system = await EnsureSystemProfilesAsync(profiles, cancellationToken);
+            await EnsureDemoUsersAsync(db, profiles, tenant, system, cancellationToken);
             await EnsureDemoEstablishmentsAsync(db, tenant, cancellationToken);
             await db.SaveChangesAsync(cancellationToken);
             await transaction.CommitAsync(cancellationToken);
@@ -109,46 +109,44 @@ public sealed class DemoTenantSeed(
         if (!await db.Tenants.AnyAsync(row => row.Id == tenant.Id, cancellationToken))
         {
             db.Tenants.Add(Tenant.Create(tenant.Id, tenant.Name));
+            // Saved now: the tenant's profile rows reference it.
+            await db.SaveChangesAsync(cancellationToken);
             logger.LogInformation("Seeding demo tenant {TenantName}", tenant.Name);
         }
     }
 
     /// <summary>
-    /// Adds the system profiles the tenant lacks and returns all of them, each with the inspection
-    /// defaults it may predate. RLS shows only this tenant's profiles.
+    /// Adds the system profiles the tenant lacks, each with its defaults, and returns the id of
+    /// every one by system key. RLS shows only this tenant's profiles.
     /// </summary>
-    private async Task<List<Profile>> EnsureSystemProfilesAsync(
-        CoreDbContext db,
-        DemoTenant tenant,
+    private async Task<Dictionary<string, Guid>> EnsureSystemProfilesAsync(
+        IProfileRepository profiles,
         CancellationToken cancellationToken
     )
     {
-        var profiles = await db
-            .Profiles.Include(profile => profile.GrantedPermissions)
-            .Where(profile => profile.SystemKey != null)
-            .ToListAsync(cancellationToken);
-        foreach (var key in Profile.SystemKeys.All)
+        var system = (await profiles.ListAsync(cancellationToken))
+            .Where(profile => profile.SystemKey is not null)
+            .ToDictionary(profile => profile.SystemKey!, profile => profile.Id);
+        foreach (var key in Profile.SystemKeys.All.Except(system.Keys))
         {
-            if (!profiles.Any(profile => profile.SystemKey == key))
-            {
-                var profile = Profile.CreateSystem(tenant.Id, key);
-                db.Profiles.Add(profile);
-                profiles.Add(profile);
-                logger.LogInformation("Seeding system profile {ProfileName}", profile.Name);
-            }
+            var name = Profile.SystemName(key);
+            system[key] = await profiles.CreateAsync(
+                name,
+                key,
+                Profile.DefaultPermissions(key),
+                cancellationToken
+            ) ?? throw new InvalidOperationException($"A profile is already named {name}.");
+            logger.LogInformation("Seeding system profile {ProfileName}", name);
         }
-        foreach (var profile in profiles)
-        {
-            GrantInspectionDefaults(profile);
-        }
-        return profiles;
+        return system;
     }
 
     /// <summary>Each demo user the tenant lacks (by <c>sub</c>), with its one system profile.</summary>
     private async Task EnsureDemoUsersAsync(
         CoreDbContext db,
+        IProfileRepository profiles,
         DemoTenant tenant,
-        List<Profile> profiles,
+        Dictionary<string, Guid> system,
         CancellationToken cancellationToken
     )
     {
@@ -157,9 +155,8 @@ public sealed class DemoTenantSeed(
         {
             if (!existing.Contains(sub))
             {
-                var user = User.Create(tenant.Id, sub, displayName, email);
-                user.Assign(profiles.Single(profile => profile.SystemKey == systemKey));
-                db.Users.Add(user);
+                db.Users.Add(User.Create(tenant.Id, sub, displayName, email));
+                await profiles.AssignAsync(Guid.Parse(sub), system[systemKey], cancellationToken);
                 logger.LogInformation("Seeding demo user {DisplayName}", displayName);
             }
         }
@@ -191,32 +188,6 @@ public sealed class DemoTenantSeed(
             }
         }
     }
-
-    /// <summary>
-    /// A system profile seeded before the inspection permissions existed gets its defaults of
-    /// them. One that holds any inspection permission is left as the tenant set it, so a later
-    /// change in Settings survives the next start.
-    /// </summary>
-    private void GrantInspectionDefaults(Profile profile)
-    {
-        var granted = profile.GrantedPermissions.Select(granted => granted.Permission).ToList();
-        if (profile.GrantsAll || granted.Any(IsInspectionPermission))
-        {
-            return;
-        }
-        var defaults = Profile
-            .DefaultPermissions(profile.SystemKey!)
-            .Where(IsInspectionPermission)
-            .ToList();
-        profile.SetPermissions(granted.Concat(defaults));
-        logger.LogInformation(
-            "Granting the inspection permissions to system profile {ProfileName}",
-            profile.Name
-        );
-    }
-
-    private static bool IsInspectionPermission(string name) =>
-        Permissions.AreaOf(name) == InspectionsArea;
 
     internal sealed record DemoTenant(
         Guid Id,

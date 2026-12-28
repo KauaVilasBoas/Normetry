@@ -5,8 +5,9 @@ namespace Normetry.Application.Identity;
 /// <summary>The stable codes of the profile and user management refusals.</summary>
 public static class IdentityErrors
 {
-    // Another tenant's profile or user is invisible under row-level security, so it is not found
-    // either: the answer never tells whether the id exists elsewhere.
+    // Another tenant's user is invisible under row-level security, and so is its row of
+    // core.tenant_profiles, without which a profile is not this tenant's: neither is found, and
+    // the answer never tells whether the id exists elsewhere.
     public static readonly Error ProfileNotFound = new(
         "profile.not_found",
         "The profile was not found.",

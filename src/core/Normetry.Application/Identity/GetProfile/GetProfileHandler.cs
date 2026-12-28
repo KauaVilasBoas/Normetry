@@ -11,6 +11,6 @@ internal sealed class GetProfileHandler(IProfileRepository profiles)
         CancellationToken cancellationToken
     ) =>
         await profiles.GetAsync(request.Id, cancellationToken) is { } profile
-            ? ProfileResponse.From(profile, await profiles.ListCatalogAsync(cancellationToken))
+            ? profile
             : IdentityErrors.ProfileNotFound;
 }

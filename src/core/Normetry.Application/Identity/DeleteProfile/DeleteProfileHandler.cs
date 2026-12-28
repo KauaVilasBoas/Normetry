@@ -16,13 +16,13 @@ internal sealed class DeleteProfileHandler(IProfileRepository profiles)
             return IdentityErrors.ProfileNotFound;
         }
         // Owner is a system profile too, so the lockout guard holds here as well.
-        if (profile.IsSystem)
+        if (profile.SystemKey is not null)
         {
             return IdentityErrors.SystemProfile;
         }
 
-        // The database removes its permissions and its user links (ON DELETE CASCADE).
-        profiles.Remove(profile);
+        // Lumen removes its permissions and takes it from its holders.
+        await profiles.DeleteAsync(profile.Id, cancellationToken);
         return Result.Success();
     }
 }

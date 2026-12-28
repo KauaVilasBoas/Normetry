@@ -1,4 +1,6 @@
 using Azure.Storage.Blobs;
+using Lumen.Authorization;
+using Lumen.Modularity;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Normetry.Application.Abstractions;
@@ -9,6 +11,7 @@ using Normetry.Application.Inspections;
 using Normetry.Application.Tenancy;
 using Normetry.Application.Usage;
 using Normetry.BuildingBlocks.Cqrs;
+using Normetry.Infrastructure.Authorization;
 using Normetry.Infrastructure.Messaging;
 using Normetry.Infrastructure.Persistence;
 using Normetry.Infrastructure.Storage;
@@ -35,6 +38,7 @@ public static class DependencyInjection
         // counts, due dates, timeouts). Tests replace it.
         services.AddSingleton(TimeProvider.System);
         AddCoreDatabase(services, configuration);
+        AddPermissionStore(services, configuration);
         AddRepositories(services);
         AddDocumentBlobStore(services, configuration);
         AddBackgroundScopes(services);
@@ -74,6 +78,33 @@ public static class DependencyInjection
         services.AddHostedService<RuntimeRoleCheck>();
         services.AddScoped(typeof(IPipelineBehavior<,>), typeof(TransactionBehavior<,>));
         services.AddScoped<AfterCommit>();
+    }
+
+    /// <summary>
+    /// Lumen.Authorization as the permission store (ADR 016), on the same <c>app_core</c>
+    /// connection string. Only its core is registered: the migrations of schema <c>Lumen</c> run
+    /// in the migration step as <c>core_owner</c>, never here. The event bus carries Lumen's cache
+    /// invalidation. Registered after the role check and before the demo seed, so Owner is
+    /// complete before anything else starts.
+    /// </summary>
+    private static void AddPermissionStore(
+        IServiceCollection services,
+        IConfiguration configuration
+    )
+    {
+        LumenAuthorizationServiceCollectionExtensions.AddLumenAuthorization(
+            services,
+            CoreDatabase.GetConnectionString(configuration),
+            options =>
+            {
+                options.Provider = DatabaseProvider.PostgreSQL;
+                options.ApplyMigrationsOnStartup = false;
+            }
+        );
+        services.AddEventBus(typeof(LumenAuthorizationOptions).Assembly);
+        services.AddSingleton<LumenCatalog>();
+        services.AddScoped<LumenGateway>();
+        services.AddHostedService<OwnerProfileReconciliation>();
     }
 
     private static void AddRepositories(IServiceCollection services)

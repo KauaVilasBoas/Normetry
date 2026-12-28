@@ -10,6 +10,7 @@ using Microsoft.IdentityModel.Protocols.OpenIdConnect;
 using Microsoft.IdentityModel.Tokens;
 using Normetry.Api.Inspections;
 using Normetry.Application.Documents;
+using Normetry.Infrastructure.Authorization;
 using Normetry.Infrastructure.Messaging;
 using Normetry.Infrastructure.Persistence;
 using Normetry.IntegrationTests.Documents;
@@ -45,8 +46,9 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
 
     /// <summary>
     /// The <c>app_core</c> connection string of a test database (see <c>DatabaseFixture</c>).
-    /// Without one the API gets an address it never connects to, no role check and no demo seed,
-    /// which is enough for endpoints that do not touch the database.
+    /// Without one the API gets an address it never connects to, no role check, no Owner
+    /// reconciliation and no demo seed, which is enough for endpoints that do not touch the
+    /// database.
     /// </summary>
     public string? CoreConnectionString { get; init; }
 
@@ -142,6 +144,7 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
                         .Where(service =>
                             service.ImplementationType == typeof(DemoTenantSeed)
                             || service.ImplementationType == typeof(RuntimeRoleCheck)
+                            || service.ImplementationType == typeof(OwnerProfileReconciliation)
                         )
                         .ToArray()
                 )

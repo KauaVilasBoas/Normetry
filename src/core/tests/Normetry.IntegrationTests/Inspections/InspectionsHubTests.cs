@@ -160,16 +160,7 @@ public sealed class InspectionsHubTests
         );
         await connection.InvokeAsync("JoinEstablishment", a.Establishment, Ct).WaitAsync(Wait, Ct);
 
-        await using (
-            var session = await Session.BeginAsync(db.ConnectionString("app_core"), a.Tenant)
-        )
-        {
-            await session.ExecuteAsync(
-                "DELETE FROM core.user_profiles WHERE profile_id = $1",
-                profile
-            );
-            await session.CommitAsync();
-        }
+        await TestTenants.UnassignAsync(db.Api, a.Tenant, reader, profile);
 
         await Assert.ThrowsAsync<HubException>(() =>
             connection.InvokeAsync("JoinEstablishment", a.Establishment, Ct).WaitAsync(Wait, Ct)

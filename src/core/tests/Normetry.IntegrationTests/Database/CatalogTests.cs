@@ -20,8 +20,8 @@ public sealed class CatalogTests
     [Fact]
     public async Task Every_core_table_a_runtime_role_can_use_has_RLS_enabled_and_forced()
     {
-        // The one exception is the global permission catalog, which app_core can only read. The
-        // first migration revokes app_core's access to the history table.
+        // No exception in core. The first migration revokes app_core's access to the history
+        // table. The permission store's tables are in schema "Lumen", checked below.
         await using var session = await OwnerAsync();
         var unforced = await session.ColumnAsync<string>(
             """
@@ -30,7 +30,6 @@ public sealed class CatalogTests
               AND (has_table_privilege('app_core', c.oid, 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE')
                 OR has_table_privilege('core_dispatcher', c.oid, 'SELECT, INSERT, UPDATE, DELETE, TRUNCATE'))
               AND NOT (c.relrowsecurity AND c.relforcerowsecurity)
-              AND c.relname <> 'permissions'
             """
         );
         var usable = await session.ColumnAsync<string>(
@@ -56,11 +55,8 @@ public sealed class CatalogTests
                 "inspections",
                 "outbox_messages",
                 "outbox_tenants",
-                "permissions",
-                "profile_permissions",
-                "profiles",
+                "tenant_profiles",
                 "tenants",
-                "user_profiles",
                 "users",
             ],
             usable
@@ -93,11 +89,9 @@ public sealed class CatalogTests
                 "outbox_messages.outbox_messages_tenant ALL app_core",
                 "outbox_tenants.outbox_tenants_dispatcher SELECT core_dispatcher",
                 "outbox_tenants.outbox_tenants_insert INSERT app_core",
-                "profile_permissions.profile_permissions_tenant ALL app_core",
-                "profiles.profiles_tenant ALL app_core",
+                "tenant_profiles.tenant_profiles_tenant ALL app_core",
                 "tenants.tenants_insert INSERT app_core",
                 "tenants.tenants_select SELECT app_core",
-                "user_profiles.user_profiles_tenant ALL app_core",
                 "users.users_tenant ALL app_core",
             ],
             policies
@@ -152,24 +146,82 @@ public sealed class CatalogTests
                 "outbox_messages app_core UPDATE",
                 "outbox_tenants app_core INSERT",
                 "outbox_tenants core_dispatcher SELECT",
-                "permissions app_core SELECT",
-                "profile_permissions app_core DELETE",
-                "profile_permissions app_core INSERT",
-                "profile_permissions app_core SELECT",
-                "profiles app_core DELETE",
-                "profiles app_core INSERT",
-                "profiles app_core SELECT",
-                "profiles app_core UPDATE",
+                "tenant_profiles app_core DELETE",
+                "tenant_profiles app_core INSERT",
+                "tenant_profiles app_core SELECT",
+                "tenant_profiles app_core UPDATE",
                 "tenants app_core INSERT",
                 "tenants app_core SELECT",
-                "user_profiles app_core DELETE",
-                "user_profiles app_core INSERT",
-                "user_profiles app_core SELECT",
                 "users app_core INSERT",
                 "users app_core SELECT",
                 "users app_core UPDATE",
             ],
             grants
+        );
+    }
+
+    /// <summary>
+    /// Lumen's tables have no tenant column and no RLS (ADR 016): app_core reads and writes
+    /// every tenant's rows there. What it holds is exactly what the library does at runtime, with
+    /// no DELETE (Lumen marks rows deleted), no write to the catalog and nothing on the history.
+    /// </summary>
+    [Fact]
+    public async Task App_core_has_only_what_the_library_needs_on_the_Lumen_tables()
+    {
+        await using var session = await OwnerAsync();
+        var grants = await session.ColumnAsync<string>(
+            """
+            SELECT c.relname || ' ' || a.grantee::regrole::text || ' ' || a.privilege_type
+            FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace, aclexplode(c.relacl) a
+            WHERE n.nspname = 'Lumen' AND a.grantee <> c.relowner
+            ORDER BY (c.relname || ' ' || a.privilege_type) COLLATE "C"
+            """
+        );
+        var tables = await session.ColumnAsync<string>(
+            """
+            SELECT c.relname || ' ' || c.relrowsecurity FROM pg_class c
+            JOIN pg_namespace n ON n.oid = c.relnamespace
+            WHERE n.nspname = 'Lumen' AND c.relkind = 'r' ORDER BY c.relname COLLATE "C"
+            """
+        );
+
+        Assert.Equal(
+            [
+                "Permission app_core SELECT",
+                "PermissionGroup app_core SELECT",
+                "PermissionProfile app_core INSERT",
+                "PermissionProfile app_core SELECT",
+                "PermissionProfile app_core UPDATE",
+                "Profile app_core INSERT",
+                "Profile app_core SELECT",
+                "Profile app_core UPDATE",
+                "UserProfile app_core INSERT",
+                "UserProfile app_core SELECT",
+                "UserProfile app_core UPDATE",
+            ],
+            grants
+        );
+        // Every table of the schema, so a Lumen upgrade that adds one fails here; none has RLS.
+        Assert.Equal(
+            [
+                "Permission false",
+                "PermissionGroup false",
+                "PermissionProfile false",
+                "Profile false",
+                "UserProfile false",
+                "__EFMigrationsHistory false",
+            ],
+            tables
+        );
+        Assert.False(
+            await session.ScalarAsync<bool>(
+                """SELECT has_schema_privilege('app_core', 'Lumen', 'CREATE')"""
+            )
+        );
+        Assert.False(
+            await session.ScalarAsync<bool>(
+                """SELECT has_schema_privilege('core_dispatcher', 'Lumen', 'USAGE')"""
+            )
         );
     }
 
@@ -243,8 +295,10 @@ public sealed class CatalogTests
     [InlineData("SELECT * FROM core.users")]
     [InlineData("SELECT * FROM core.tenants")]
     [InlineData("SELECT * FROM core.establishments")]
-    [InlineData("SELECT * FROM core.profiles")]
-    [InlineData("SELECT * FROM core.permissions")]
+    [InlineData("SELECT * FROM core.tenant_profiles")]
+    [InlineData("""SELECT * FROM "Lumen"."Profile" """)]
+    [InlineData("""SELECT * FROM "Lumen"."UserProfile" """)]
+    [InlineData("""SELECT * FROM "Lumen"."Permission" """)]
     [InlineData("""SELECT * FROM core."__EFMigrationsHistory" """)]
     [InlineData(
         "INSERT INTO core.outbox_messages (tenant_id, id, type, routing_key, body, created_at) VALUES (gen_random_uuid(), gen_random_uuid(), 'x', 'x', '{}', now())"
@@ -269,6 +323,9 @@ public sealed class CatalogTests
     [InlineData("""INSERT INTO core."__EFMigrationsHistory" VALUES ('x', 'x')""")]
     [InlineData("""UPDATE core."__EFMigrationsHistory" SET product_version = 'x'""")]
     [InlineData("""DELETE FROM core."__EFMigrationsHistory" """)]
+    [InlineData("""SELECT * FROM "Lumen"."__EFMigrationsHistory" """)]
+    [InlineData("""INSERT INTO "Lumen"."__EFMigrationsHistory" VALUES ('x', 'x')""")]
+    [InlineData("""DELETE FROM "Lumen"."__EFMigrationsHistory" """)]
     public async Task App_core_cannot_touch_the_migration_history(string sql)
     {
         await using var session = await Session.BeginAsync(db.ConnectionString("app_core"));
@@ -295,6 +352,15 @@ public sealed class CatalogTests
         Assert.Contains(applied, id => id.EndsWith("_CreateInspections"));
         Assert.Contains(applied, id => id.EndsWith("_AddInspectionPermissions"));
         Assert.Contains(applied, id => id.EndsWith("_AddMcpPermissions"));
+        Assert.Contains(applied, id => id.EndsWith("_StoreProfilesInLumen"));
+        Assert.Contains(applied, id => id.EndsWith("_SeedLumenPermissionCatalog"));
+        // Lumen's own history is next to its tables, not in public.
+        Assert.Equal(
+            ["20260714210804_InitialLumenAuthorizationSchemaPostgres"],
+            await session.ColumnAsync<string>(
+                """SELECT "MigrationId" FROM "Lumen"."__EFMigrationsHistory" """
+            )
+        );
     }
 
     [Fact]
@@ -302,18 +368,42 @@ public sealed class CatalogTests
     {
         await using var session = await Session.BeginAsync(db.ConnectionString("app_core"));
 
-        var names = await session.ColumnAsync<string>(
-            "SELECT name FROM core.permissions ORDER BY name COLLATE \"C\""
+        var codes = await session.ColumnAsync<string>(
+            """SELECT "Code" FROM "Lumen"."Permission" WHERE NOT "IsDeleted" ORDER BY "Code" COLLATE "C" """
+        );
+        // One Lumen group per area, and each permission in the group of its area.
+        var grouped = await session.ColumnAsync<string>(
+            """
+            SELECT g."Name" || ' ' || p."Code" FROM "Lumen"."Permission" p
+            JOIN "Lumen"."PermissionGroup" g ON g."Id" = p."GroupPermissionId"
+            ORDER BY p."Code" COLLATE "C"
+            """
         );
 
-        Assert.Equal(Permissions.All.Order(StringComparer.Ordinal), names);
+        Assert.Equal(Permissions.All.Order(StringComparer.Ordinal), codes);
+        Assert.Equal(
+            Permissions
+                .All.Order(StringComparer.Ordinal)
+                .Select(code => $"{Permissions.AreaOf(code)} {code}"),
+            grouped
+        );
     }
 
     [Theory]
-    [InlineData("INSERT INTO core.permissions (name) VALUES ('reports.export')")]
-    [InlineData("UPDATE core.permissions SET name = 'chat.shout' WHERE name = 'chat.ask'")]
-    [InlineData("DELETE FROM core.permissions WHERE name = 'chat.ask'")]
-    public async Task App_core_cannot_change_the_permission_catalog(string sql)
+    [InlineData(
+        """INSERT INTO "Lumen"."Permission" ("Id", "Code", "DisplayName", "IsDeleted") VALUES (gen_random_uuid(), 'reports.export', 'x', false)"""
+    )]
+    [InlineData(
+        """UPDATE "Lumen"."Permission" SET "Code" = 'chat.shout' WHERE "Code" = 'chat.ask'"""
+    )]
+    [InlineData("""DELETE FROM "Lumen"."Permission" WHERE "Code" = 'chat.ask'""")]
+    [InlineData("""UPDATE "Lumen"."PermissionGroup" SET "Name" = 'x'""")]
+    [InlineData("""DELETE FROM "Lumen"."Profile" """)]
+    [InlineData("""DELETE FROM "Lumen"."PermissionProfile" """)]
+    [InlineData("""DELETE FROM "Lumen"."UserProfile" """)]
+    public async Task App_core_cannot_change_the_permission_catalog_or_delete_from_the_store(
+        string sql
+    )
     {
         await using var session = await Session.BeginAsync(
             db.ConnectionString("app_core"),

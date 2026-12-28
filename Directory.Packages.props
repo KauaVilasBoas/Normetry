@@ -23,23 +23,28 @@
     <PackageVersion Include="OpenTelemetry.Instrumentation.Runtime" Version="1.21.0" />
   </ItemGroup>
   <ItemGroup Label="Api">
+    <PackageVersion Include="Lumen.Authorization.AspNetCore" Version="3.0.1" />
     <PackageVersion Include="Lumen.Mcp" Version="0.1.0-preview.1" />
     <PackageVersion Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.15" />
-    <!-- Lumen.Mcp brings Microsoft.Data.SqlClient, whose Microsoft.Bcl.Cryptography 10.0.2 has
-         GHSA-jhxf-6qff-p2jg (NU1903). The Api references the patched version directly. -->
-    <PackageVersion Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
     <PackageVersion Include="Microsoft.Extensions.ServiceDiscovery.Yarp" Version="10.11.1" />
     <PackageVersion Include="Yarp.ReverseProxy" Version="2.3.0" />
   </ItemGroup>
   <ItemGroup Label="Infrastructure (EF Core 10 with Npgsql)">
     <PackageVersion Include="Azure.Storage.Blobs" Version="12.30.2" />
     <PackageVersion Include="EFCore.NamingConventions" Version="10.0.1" />
+    <!-- The permission store (ADR 016). nuget.org packages only, never a project reference. -->
+    <PackageVersion Include="Lumen.Authorization" Version="3.0.1" />
+    <!-- Lumen.Authorization brings Microsoft.Data.SqlClient, whose Microsoft.Bcl.Cryptography
+         10.0.2 has GHSA-jhxf-6qff-p2jg (NU1903). Infrastructure references the patched version
+         directly, so every project above it gets it. -->
+    <PackageVersion Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
     <PackageVersion Include="Microsoft.EntityFrameworkCore.Relational" Version="10.0.15" />
     <PackageVersion Include="Microsoft.Extensions.Hosting.Abstractions" Version="10.0.15" />
     <PackageVersion Include="Npgsql.EntityFrameworkCore.PostgreSQL" Version="10.0.4" />
     <PackageVersion Include="RabbitMQ.Client" Version="7.3.0" />
   </ItemGroup>
   <ItemGroup Label="Migrations (same version as EF Core)">
+    <PackageVersion Include="Lumen.Authorization.Migrations.PostgreSQL" Version="3.0.1" />
     <PackageVersion Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.15" />
   </ItemGroup>
   <ItemGroup Label="BuildingBlocks">
