@@ -11,7 +11,11 @@ internal sealed class DeleteProfileHandler(IProfileRepository profiles)
         CancellationToken cancellationToken
     )
     {
-        if (await profiles.GetAsync(request.Id, cancellationToken) is not { } profile)
+        // Locked before it is read, so a delete at the same moment ends as not found here.
+        if (
+            !await profiles.LockAsync(request.Id, cancellationToken)
+            || await profiles.GetAsync(request.Id, cancellationToken) is not { } profile
+        )
         {
             return IdentityErrors.ProfileNotFound;
         }
