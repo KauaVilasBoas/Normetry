@@ -18,3 +18,5 @@ data migration can fill a table that an earlier schema migration created.
 - `InsertPermissionCatalog`: the permission catalog (`core.permissions`, global, no RLS). A new
   permission is a new data migration; Owner gets it through `grants_all` with no other change.
 - `AddInspectionPermissions`: `inspections.read`, `inspections.run` and `inspections.review`.
+- `AddMcpPermissions`: `mcp.list_establishments`, the first MCP tool permission. It is granted to
+  no profile; Owner holds it through `grants_all`.

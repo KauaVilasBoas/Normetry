@@ -294,6 +294,7 @@ public sealed class CatalogTests
         Assert.Contains(applied, id => id.EndsWith("_RestrictTenantListToCoreDispatcher"));
         Assert.Contains(applied, id => id.EndsWith("_CreateInspections"));
         Assert.Contains(applied, id => id.EndsWith("_AddInspectionPermissions"));
+        Assert.Contains(applied, id => id.EndsWith("_AddMcpPermissions"));
     }
 
     [Fact]

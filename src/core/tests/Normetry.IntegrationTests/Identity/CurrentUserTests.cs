@@ -101,9 +101,7 @@ public sealed class CurrentUserTests
             await PermissionsAsync(ApiFactory.TenantA, ApiFactory.BistroOwner)
         );
         Assert.Equal(
-            Permissions
-                .All.Where(name => name != Permissions.Profiles.Manage)
-                .Order(StringComparer.Ordinal),
+            Profile.DefaultPermissions(Profile.SystemKeys.Manager).Order(StringComparer.Ordinal),
             await PermissionsAsync(ApiFactory.TenantA, ApiFactory.BistroManager)
         );
         Assert.Equal(
