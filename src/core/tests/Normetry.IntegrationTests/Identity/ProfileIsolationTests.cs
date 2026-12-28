@@ -565,11 +565,104 @@ public sealed class ProfileIsolationTests
             );
         }
 
+        await using (var session = await Session.BeginAsync(db.ConnectionString("app_core")))
+        {
+            Assert.Equal(0L, await session.ScalarAsync<long>(StoredProfiles.HolderCount, loose));
+        }
+
+        // Held, by a row only SQL can write: still not shown as one of A's profiles.
+        await using (var sql = await Session.BeginAsync(db.ConnectionString("app_core")))
+        {
+            await sql.ExecuteAsync(
+                """
+                INSERT INTO "Lumen"."UserProfile" ("Id", "UserId", "ProfileId", "ScopeId", "IsDeleted")
+                VALUES (gen_random_uuid(), $1, $2, $3, false)
+                """,
+                Guid.Parse(subA),
+                loose,
+                tenantA
+            );
+            await sql.CommitAsync();
+        }
+        var me = await ownerA.GetFromJsonAsync<CurrentUserResponse>("/me", Ct);
+        Assert.Equal([Profile.SystemKeys.Owner], me!.Profiles.Select(held => held.SystemKey));
+        Assert.Equal(
+            [Profile.SystemKeys.Owner],
+            (await UsersAsync(ownerA)).Single().Profiles.Select(held => held.SystemKey)
+        );
+        // A stored name without a tenant's prefix is shown as it is, never sliced.
+        Assert.Equal("x", ProfileNames.Display("x"));
+
         var stored = await InLumenAsync(loose);
         Assert.Equal(ProfileNames.Stored(tenantB, "Loose"), stored.Name);
         Assert.Equal([Permissions.Chat.Ask], stored.Permissions);
-        await using var session = await Session.BeginAsync(db.ConnectionString("app_core"));
-        Assert.Equal(0L, await session.ScalarAsync<long>(StoredProfiles.HolderCount, loose));
+    }
+
+    [Fact]
+    public async Task A_profile_deleted_at_the_same_moment_is_not_found_and_never_a_500()
+    {
+        var (tenant, _, owner) = await NewTenantAsync();
+        var me = (await UsersAsync(owner)).Single().Id;
+        var (twice, raced) = (await CreateAsync(owner, "Twice"), await CreateAsync(owner, "Raced"));
+
+        // Each request locks the tenant's row before it reads the profile, so the loser of the
+        // race sees the row gone.
+        var deletes = await Task.WhenAll(
+            owner.DeleteAsync($"/profiles/{twice}", Ct),
+            owner.DeleteAsync($"/profiles/{twice}", Ct)
+        );
+        var mixed = await Task.WhenAll(
+            owner.DeleteAsync($"/profiles/{raced}", Ct),
+            owner.PutAsync($"/users/{me}/profiles/{raced}", null, Ct),
+            owner.PatchAsJsonAsync($"/profiles/{raced}", new { name = "Renamed" }, Ct)
+        );
+
+        Assert.Equal(
+            [HttpStatusCode.NoContent, HttpStatusCode.NotFound],
+            deletes.Select(response => response.StatusCode).Order()
+        );
+        Assert.Equal(HttpStatusCode.NoContent, mixed[0].StatusCode);
+        Assert.All(mixed.Skip(1), response =>
+            Assert.Contains(
+                response.StatusCode,
+                new[] { HttpStatusCode.NoContent, HttpStatusCode.NotFound }
+            )
+        );
+        // And what the repository says afterwards: no row to lock, nothing to read.
+        await TestTenants.InTenantAsync(db.Api, tenant, async services =>
+        {
+            var profiles = services.GetRequiredService<IProfileRepository>();
+            Assert.False(await profiles.LockAsync(twice, Ct));
+            Assert.Null(await profiles.GetAsync(twice, Ct));
+        });
+    }
+
+    [Fact]
+    public async Task A_rename_takes_a_name_only_a_failed_create_left_in_Lumen()
+    {
+        var (tenant, _, owner) = await NewTenantAsync();
+        var left = await LeaveInLumenAsync(
+            tenant,
+            "Bar",
+            ProfileNames.CustomDescription,
+            Permissions.Chat.Ask
+        );
+        var kitchen = await CreateAsync(owner, "Kitchen");
+
+        var renamed = await owner.PatchAsJsonAsync(
+            $"/profiles/{kitchen}",
+            new { name = "Bar" },
+            Ct
+        );
+
+        Assert.Equal(HttpStatusCode.NoContent, renamed.StatusCode);
+        var stored = await owner.GetFromJsonAsync<ProfileResponse>($"/profiles/{kitchen}", Ct);
+        Assert.Equal("Bar", stored!.Name);
+        Assert.Empty(stored.Permissions);
+        using var scope = db.Api.Services.CreateScope();
+        Assert.Null(
+            await scope.ServiceProvider.GetRequiredService<LumenGateway>().GetProfileAsync(left, Ct)
+        );
     }
 
     [Theory]
