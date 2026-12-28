@@ -4,6 +4,7 @@ using Normetry.Api.Auth;
 using Normetry.Api.Documents;
 using Normetry.Api.Gateway;
 using Normetry.Api.Inspections;
+using Normetry.Api.Mcp;
 using Normetry.Api.RateLimiting;
 using Normetry.Application.Usage;
 using Normetry.BuildingBlocks.Cqrs;
@@ -15,6 +16,7 @@ builder.AddServiceDefaults();
 builder.AddAuth();
 builder.AddAiGateway();
 builder.AddRealtime();
+builder.AddMcp();
 
 // The chat plans also set each tenant's inspection quota, so AddInspections validates against them.
 var chatPlans = builder.BindValidated<ChatOptions>(ChatOptions.Section, chat => chat.Validate());
@@ -55,6 +57,7 @@ app.UseAuthorization();
 app.MapDefaultEndpoints();
 app.MapControllers();
 app.MapAiGateway();
+app.MapMcpServer();
 app.MapEstablishmentHub<DocumentsHub>(DocumentsHub.Path);
 app.MapEstablishmentHub<InspectionsHub>(InspectionsHub.Path);
 
