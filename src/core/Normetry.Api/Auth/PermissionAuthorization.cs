@@ -2,6 +2,7 @@ using Lumen.Authorization.Contracts;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Authorization.Policy;
 using Microsoft.Extensions.Options;
+using Normetry.Application.Identity;
 using Normetry.BuildingBlocks.Results;
 using Normetry.Domain.Identity;
 using LumenPolicyProvider = Lumen.Authorization.AspNetCore.PermissionPolicyProvider;
@@ -67,8 +68,9 @@ internal sealed class PermissionHandler(IUserPermissionService lumen) : IAuthori
         }
 
         var http = context.Resource as HttpContext;
-        // Lumen knows a user by a UUID. A sub that is not one holds no profile.
-        IReadOnlySet<string> permissions = Guid.TryParse(subject, out var userId)
+        // Lumen knows a user by a UUID. A sub that is not one, in its canonical form, holds no
+        // profile.
+        IReadOnlySet<string> permissions = SubjectId.TryParse(subject, out var userId)
             ? await lumen.GetPermissionsAsync(userId, tenantId, http?.RequestAborted ?? default)
             : new HashSet<string>();
         // The gateway reads the same set (AiGateway), so it never loads it a second time.

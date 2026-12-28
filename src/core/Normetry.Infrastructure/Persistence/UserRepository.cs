@@ -37,7 +37,7 @@ internal sealed class UserRepository(CoreDbContext db, ITenantContext tenant) : 
             .ToListAsync(cancellationToken);
 
     public async Task<Guid?> FindSubjectAsync(Guid id, CancellationToken cancellationToken) =>
-        Guid.TryParse(
+        SubjectId.TryParse(
             await db
                 .Users.Where(user => user.Id == id)
                 .Select(user => user.Sub)

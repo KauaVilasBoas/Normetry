@@ -193,7 +193,7 @@ internal static class AuthSetup
         services.AddSingleton<IAuthorizationPolicyProvider, PermissionPolicyProvider>();
         services.AddScoped<IAuthorizationHandler, PermissionHandler>();
         services.AddScoped<IAuthorizationHandler, PermissionAuthorizationHandler>();
-        services.AddSingleton<IUserIdAccessor, ClaimsUserIdAccessor>();
+        services.AddSingleton<IUserIdAccessor, TokenUserId>();
         services.AddSingleton<ITenantScopeAccessor, TokenTenantScope>();
         // MapInboundClaims is off, so the user id is in "sub". After every Configure: the store's
         // own registration (AddInfrastructure) sets this option too.
