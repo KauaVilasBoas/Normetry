@@ -34,7 +34,7 @@ Normetry uses its own dispatcher in `Normetry.BuildingBlocks/Cqrs` ([ADR 009](..
 ## Authorization
 
 - Every action carries `[HasPermission(Permissions.Area.Action)]` (names in `Normetry.Domain/Identity/Permissions.cs`, ADR 012), or `[AllowAnonymous]` where one is truly needed. `AuthConfigurationTests` fails on an action with neither, or with a name outside the catalog.
-- A new permission goes in `Permissions` and in the `InsertPermissionCatalog` data migration (a new data migration for an existing database).
+- A new permission goes in `Permissions` and in a new data migration that seeds it into the Lumen catalog with `SeedLumenPermission` (ADR 016; `SeedLumenPermissionCatalog` is the model). The startup step gives it to every Owner.
 - A new action adds its row to `PermissionTests.Actions`: a user lacking only that permission gets 403 `permission.denied`, a user holding only it gets through.
 - A SignalR hub takes the attribute on the class, which checks every call.
 
