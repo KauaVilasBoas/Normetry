@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.Json;
 using Lumen.Authorization.AspNetCore;
 using Lumen.Mcp;
+using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Routing;
@@ -184,6 +185,73 @@ public sealed class McpConfigurationTests(ApiFactory factory) : IClassFixture<Ap
         // Authenticated there (403: no database here to grant chat.ask), never here.
         Assert.NotEqual(HttpStatusCode.Unauthorized, elsewhere.StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, response.StatusCode);
+    }
+
+    [Theory]
+    [InlineData("/MCP", HttpStatusCode.OK)]
+    [InlineData("/mcp/", HttpStatusCode.OK)]
+    // No endpoint: the fallback policy still asks for a caller before the 404.
+    [InlineData("/mcp/anything", HttpStatusCode.NotFound)]
+    [InlineData("/Mcp/Anything/else", HttpStatusCode.NotFound)]
+    public async Task Other_spellings_and_subpaths_of_the_endpoint_accept_the_delegated_token_only(
+        string path,
+        HttpStatusCode withDelegatedToken
+    )
+    {
+        using var keycloak = factory.CreateClient(
+            ApiFactory.CreateToken(descriptor =>
+                descriptor.Claims["scope"] = $"openid profile {McpServerTests.Scope}"
+            )
+        );
+        using var chat = factory.CreateClient(Token());
+
+        using var refused = await PostAsync(keycloak, path: path);
+        using var served = await PostAsync(chat, path: path);
+
+        Assert.Equal(HttpStatusCode.Unauthorized, refused.StatusCode);
+        Assert.Equal(withDelegatedToken, served.StatusCode);
+    }
+
+    [Theory]
+    [InlineData("/hubs/documents")]
+    [InlineData("/hubs/inspections")]
+    public async Task A_hub_refuses_a_delegated_token_in_access_token_at_negotiate_and_at_the_upgrade(
+        string hub
+    )
+    {
+        var token = Token();
+        using var client = factory.CreateClient(accessToken: null);
+        var sockets = factory.Server.CreateWebSocketClient();
+
+        using var negotiate = await client.PostAsync(
+            $"{hub}/negotiate?negotiateVersion=1&access_token={token}",
+            null,
+            Ct
+        );
+        var upgrade = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            sockets.ConnectAsync(
+                new Uri(factory.Server.BaseAddress, $"{hub}?access_token={token}"),
+                Ct
+            )
+        );
+
+        Assert.Equal(HttpStatusCode.Unauthorized, negotiate.StatusCode);
+        Assert.Contains("401", upgrade.Message);
+    }
+
+    [Fact]
+    public void The_default_scheme_accepts_only_the_identity_providers_signing_algorithm()
+    {
+        // An HS256 token is refused there by rule, not only because no symmetric key is trusted.
+        var bearer = factory
+            .Services.GetRequiredService<IOptionsMonitor<JwtBearerOptions>>()
+            .Get(JwtBearerDefaults.AuthenticationScheme);
+        var delegated = factory
+            .Services.GetRequiredService<IOptionsMonitor<JwtBearerOptions>>()
+            .Get(DelegatedTokens.Scheme);
+
+        Assert.Equal(["RS256"], bearer.TokenValidationParameters.ValidAlgorithms);
+        Assert.Equal(["HS256"], delegated.TokenValidationParameters.ValidAlgorithms);
     }
 
     [Fact]
@@ -463,9 +531,13 @@ public sealed class McpConfigurationTests(ApiFactory factory) : IClassFixture<Ap
         public void Dispose() { }
     }
 
-    private static Task<HttpResponseMessage> PostAsync(HttpClient client, string query = "")
+    private static Task<HttpResponseMessage> PostAsync(
+        HttpClient client,
+        string query = "",
+        string path = McpServerTests.Path
+    )
     {
-        var request = new HttpRequestMessage(HttpMethod.Post, McpServerTests.Path + query)
+        var request = new HttpRequestMessage(HttpMethod.Post, path + query)
         {
             Content = new StringContent(Initialize, Encoding.UTF8, "application/json"),
         };
