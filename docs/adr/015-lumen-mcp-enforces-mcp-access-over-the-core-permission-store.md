@@ -1,6 +1,6 @@
 # 015. Let Lumen.Mcp enforce MCP access over the core permission store
 
-- **Status:** Accepted (the store decision, Lumen reading the ADR 012 tables through Normetry's adapters, is superseded by [016](016-lumen-authorization-is-the-permission-store.md))
+- **Status:** Accepted (the store decision, Lumen reading the ADR 012 tables through Normetry's adapters, is superseded by [016](016-lumen-authorization-is-the-permission-store.md); who the server serves and which tokens `/mcp` accepts are amended by [018](018-chat-reads-records-through-the-internal-mcp-server.md))
 - **Date:** 2026-12-28
 
 ## Context
