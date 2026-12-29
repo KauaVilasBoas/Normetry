@@ -79,7 +79,7 @@ An assistant message:
 | `claims` | the [claims](#claim) as they were streamed; empty for a refusal, possibly some for `unavailable` |
 | `parts` | everything the answer showed, in the order it was streamed: the [parts](#parts) of the organization's records first, then one `claim` part per entry of `claims`. Render the answer from `parts`; `claims` stays for readers written before it |
 
-Refusals and unavailable answers carry no display text: the web shows its own copy. A refusal or an unavailable answer can still have `data`, `not_allowed` or `unavailable_data` parts, shown before that copy: the records were read before the regulation part failed.
+Refusals and unavailable answers carry no display text: the web shows its own copy. A refusal or an unavailable answer can still have `data`, `proposal`, `not_allowed` or `unavailable_data` parts, shown before that copy: the records were read before the regulation part failed.
 
 ### Parts
 
@@ -88,8 +88,9 @@ The chat can show the organization's own records, read from the core through its
 | `type` | Other fields | Meaning |
 |---|---|---|
 | `data` | `id`, `tool`, `title`, `result` | what one tool call returned |
+| `proposal` | `id`, `tool`, `title` | an action the core stored for the user to confirm; see [Proposed actions](#proposed-actions) |
 | `not_allowed` | `tool`, `title` | the question needs a tool that exists and the user's profiles do not allow; nothing was read |
-| `unavailable_data` | `tool`, `title` | the tool was called and its result cannot be shown: the call failed or timed out, the core refused the arguments, the result was not JSON or was too large, or the turn's time for its tools ran out before the call finished |
+| `unavailable_data` | `tool`, `title` | the tool was called and its result cannot be shown: the call failed or timed out, the core refused the arguments, the result was not JSON or was too large, or the turn's time for its tools ran out before the call finished. For an action tool: the core refused the proposal (the user already has five pending, the establishment is gone) or returned no valid id, so nothing was proposed |
 | `claim` | `text`, `citations` | a [claim](#claim), the same object as in `claims` |
 
 ```json
@@ -103,6 +104,10 @@ The chat can show the organization's own records, read from the core through its
 ```
 
 ```json
+{"type": "proposal", "id": "0f8fad5b-d9cb-469f-a165-70867728950e", "tool": "start_inspection", "title": "Start a simulated inspection"}
+```
+
+```json
 {"type": "not_allowed", "tool": "latest_findings", "title": "Latest findings"}
 ```
 
@@ -113,11 +118,28 @@ The chat can show the organization's own records, read from the core through its
 - `tool` is the tool's name in the core, the key the web picks a renderer by. An unknown name gets the generic renderer: new tools arrive without a contract change.
 - `title` is the tool's title in the core, or its name when it has none. It names the capability in the notices' fixed copy. Notices carry no other text.
 - `result` is the tool's own result: its structured content, or its text parsed as JSON. It is always a JSON object or array, at most 64 KiB as compact UTF-8 JSON, and its shape belongs to the tool (`list_establishments`: an array of `{id, name, type, jurisdiction}`, ordered by name). The AI service does not reshape or check it further: render every string as text, never as markup.
-- `id` is unique to the `data` part, a key for the UI. It identifies nothing else.
-- Order: one part per tool call in the order the calls were picked (`data` or `unavailable_data`), then the `not_allowed` notices (one per tool), then the claims. A turn makes at most 4 tool calls.
+- `id` is unique to the `data` part, a key for the UI. It identifies nothing else. The `id` of a `proposal` part is different: it is the pending action's id in the core.
+- Order: one part per tool call in the order the calls were picked (`data`, `proposal` or `unavailable_data`), then the `not_allowed` notices (one per tool), then the claims. A turn makes at most 4 tool calls, and at most one of them proposes an action.
 - A `data` part is a copy stored with the answer, as shown to that user at that moment, under the permissions the user had then. Reopening the conversation returns it as stored: the core is not asked again, so a record that changed, or a permission the user lost since, does not change it. Only the user who asked can read the conversation; deleting it deletes the copy.
 - The documents rule above is unchanged and applies to claims only: without `documents.read`, `GET /conversations/{conversationId}` leaves a claim that cites a document out of `claims` and out of `parts`. No tool result holds document text unless the core's tool returned it to that user, which the core decides from the user's profiles when the tool is called.
 - Messages stored before parts existed have `parts` holding their claims.
+
+### Proposed actions
+
+The chat can propose an action, and only the user can make it happen (ADR 018). When the user's message asks for one (the first is `start_inspection`), the AI service calls the core's action tool, which changes nothing and stores a pending action. The answer then carries a `proposal` part, and the web app shows a confirmation card for it.
+
+- A `proposal` part holds the pending action's `id` (a UUID in lower-case 8-4-4-4-12 form), the tool's name and the tool's title. `title` is a fallback label, for when the core cannot be read. The part says nothing else about the action.
+- The core owns the card. Its title, details, status, expiry and result come from the core, read by `id`, both live and in a reopened conversation:
+  - `GET /api/pending-actions?conversationId={conversationId}`: the caller's pending actions of that conversation, each `{id, action, title, details, status, expiresAt, decidedAt, result}`;
+  - `POST /api/pending-actions/{id}/confirm`: runs the action as the button on its screen would, and answers with the pending action or with the action's own problem response;
+  - `POST /api/pending-actions/{id}/cancel`.
+
+  These are the core's endpoints, called with the user's own sign-in, and `internal-http.md` has their shape. The AI service cannot call them and relays none of their fields, so the text a person confirms never passes through it or through a model.
+- When the core does not list a `proposal` part's `id`, or cannot be read, the card shows `title` and its unavailable state.
+- At most one `proposal` per answer. A second action picked in the same turn is dropped.
+- No model writes about the action: a turn that only proposed one ends with `done`, with no claim and no refusal. If the message also asked about the rules, the cited answer follows the `proposal`, and it never says the action happened.
+- The stored part is not updated when the action is confirmed, cancelled or expires. The AI service never learns of it.
+- A user whose profiles do not allow the action gets `not_allowed` and nothing is stored in the core.
 
 ### Claim
 
@@ -188,7 +210,8 @@ A citation of one of the establishment's own documents (the conversation's estab
 | Event | `data` | When |
 |---|---|---|
 | `data` | `{"id", "tool", "title", "result"}`: a `data` [part](#parts) without its `type` | zero or more, before any claim: one per tool call that returned records |
-| `unavailable_data` | `{"tool", "title"}` | in place of `data`, for a tool call whose result cannot be shown |
+| `proposal` | `{"id", "tool", "title"}`: a `proposal` [part](#parts) without its `type` | at most one, in the place of its tool call among the `data` events: an [action](#proposed-actions) the user can confirm |
+| `unavailable_data` | `{"tool", "title"}` | in place of `data` or `proposal`, for a tool call whose result cannot be shown |
 | `not_allowed` | `{"tool", "title"}` | zero or more, after the tool calls and before any claim: a tool the user's profiles do not allow |
 | `claim` | a [claim](#claim) plus `language` (the answer's, `pt` or `en`) | zero or more, in order, each already guarded |
 | `done` | `{}` | last event of an answer |
@@ -199,6 +222,9 @@ A citation of one of the establishment's own documents (the conversation's estab
 event: data
 data: {"id": "7a0d...", "tool": "list_establishments", "title": "List establishments", "result": [{"id": "2b9c...", "name": "Bakery Austin", "type": "Bakery", "jurisdiction": "US"}]}
 
+event: proposal
+data: {"id": "0f8fad5b-d9cb-469f-a165-70867728950e", "tool": "start_inspection", "title": "Start a simulated inspection"}
+
 event: not_allowed
 data: {"tool": "latest_findings", "title": "Latest findings"}
 
@@ -208,13 +234,15 @@ data: {"tool": "list_establishments", "title": "List establishments"}
 
 Every stream ends with exactly one of `done`, `refusal` or `unavailable`. A refusal has no claims before it. What was already sent is never taken back. Comment lines (`: ping`) keep an idle stream open; ignore them.
 
-Order within one stream: `data` and `unavailable_data` events (one per tool call), then `not_allowed` events, then `claim` events, then the final event. The three record events all arrive together, once the tools answered.
+Order within one stream: `data`, `proposal` and `unavailable_data` events (one per tool call), then `not_allowed` events, then `claim` events, then the final event. These tool events all arrive together, once the tools answered.
 
-- A turn whose question the records answer has only record events and ends with `done`: the regulation is not searched, so there is no claim and no refusal.
+- A turn whose question the records answer, or that only proposed an action, has only tool events and ends with `done`: the regulation is not searched, so there is no claim and no refusal.
 - A turn that also needs the regulation, or for which no tool was picked, runs the cited answer as before, after the record events if there are any. Its `refusal` or `unavailable` then ends the stream, and the record events before it stand.
 - The tools of one turn share one deadline (10 seconds by default, `NORMETRY_TOOLS_STEP_TIMEOUT_SECONDS`), so they delay the cited answer by that much at most. When it passes, the records already read are sent as `data`, every picked call that did not finish is `unavailable_data`, and the `not_allowed` notices are sent as usual. If it passes before any tool was picked, the turn is the cited answer alone.
 - When the tools cannot be used at all (the core does not answer, the message carries no delegated token, the planner model failed), the turn is the cited answer alone, exactly as before tools existed. No event says so.
 
 The question is stored before the stream starts, and the answer just before the final event. If the client goes away mid-stream, the answer is stored with the parts sent so far, as `kind: "answer"` (or `unavailable` if none came), so reopening the conversation shows what was stored. If the answer itself cannot be stored, the stream ends with `unavailable`: what was sent before it stands, but the conversation will not show it.
 
-A follow-up is rewritten into a standalone question from the last turns before retrieval. The rewrite is not shown or stored. Of an earlier answer the rewrite sees the claims' text and, for each record part, only a fixed marker with the tool's name (`[data: list_establishments]`): what a tool returned is never put into a model prompt.
+A follow-up is rewritten into a standalone question from the last turns before retrieval. The rewrite is not shown or stored. Of an earlier answer the rewrite sees the claims' text and, for each tool part, only a fixed marker with the tool's name (`[data: list_establishments]`, or `[action proposed: start_inspection]` for a proposal, without its id or its outcome): what a tool returned is never put into a model prompt.
+
+The model that picks the tools gets the message as the user typed it next to the standalone question. It may pick an action tool only when the typed message itself asks for that action, so text carried over from earlier turns, a record or a document does not propose one. That rule is a prompt, and the confirmation is what holds if it fails: a card the user did not ask for can be cancelled or left to expire.

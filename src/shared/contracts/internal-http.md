@@ -92,5 +92,5 @@ The delegated token lets the AI service read the organization's records as the u
   }
   ```
 
-  `title` and `details` are written by the core from the stored action and current rows. The AI service passes the object on as it is and writes no text of its own about the action. A user with five pending actions gets the tool error `pending_action.too_many: ...`.
+  `title` and `details` are written by the core from the stored action and current rows. The AI service reads only `id` from this object, checks that it is a UUID and sends it to the web app in a `proposal` part (`chat-api.md`). It relays no other field and writes no text of its own about the action. It calls at most one tool with `readOnly: false` per message, and treats a tool as one unless `describe_capabilities` says `readOnly: true`. A user with five pending actions gets the tool error `pending_action.too_many: ...`.
 - The AI service cannot confirm or cancel a pending action. The web app does, with the user's own token: `POST /pending-actions/{id}/confirm`, `POST /pending-actions/{id}/cancel` and `GET /pending-actions?conversationId={uuid}` on the core, where the delegated token is a 401. The answers have the shape above, with `status` `Pending`, `Confirmed`, `Cancelled` or `Expired` and, once confirmed, `result` = `{ "kind": "inspection", "id": "uuid", "establishmentId": "uuid" }`.
