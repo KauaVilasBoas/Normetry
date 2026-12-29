@@ -76,7 +76,7 @@ class Chat:
     rewrite_model: TextModel
     answer_settings: AnswerSettings
     conversation_settings: ConversationSettings
-    # The chat's read tools (ADR 018): the model that picks them and the way to the core's /mcp.
+    # The chat's tools (ADR 018): the model that picks them and the way to the core's /mcp.
     # Without either, every turn is answered from the regulation, as before.
     planner: tools.PlannerModel | None = None
     connect_tools: tools.Connect | None = None
@@ -241,12 +241,14 @@ async def answer_turn(
     chat: Chat,
     retrieve: Retriever,
 ) -> AsyncGenerator[ServerSentEvent, None]:
-    """What the tools showed (`data`, `not_allowed`, `unavailable_data`), then `claim` events,
-    then one of `done`, `refusal` or `unavailable`.
+    """What the tools showed (`data`, `proposal`, `not_allowed`, `unavailable_data`), then
+    `claim` events, then one of `done`, `refusal` or `unavailable`.
 
     The regulation pipeline runs unless the tool step showed something and the planner did not
-    also ask for it. The answer is stored before the final event, and also when the stream stops
-    early (the client went away): then with what was sent so far.
+    also ask for it. No model writes about a proposed action: its part is all the turn says of
+    it, and the claim model sees the question and the excerpts only, never a tool part.
+    The answer is stored before the final event, and also when the stream stops early (the
+    client went away): then with what was sent so far.
     """
     claims: list[dict[str, Any]] = []
     shown: list[dict[str, Any]] = []  # the tool parts sent so far
@@ -267,6 +269,7 @@ async def answer_turn(
         # yield of this generator.
         step = await tools.tool_step(
             question,
+            message=turn.question,  # as typed: only the user's own words can ask for an action
             token=ctx.delegated_token,
             connect=chat.connect_tools,
             planner=chat.planner,
