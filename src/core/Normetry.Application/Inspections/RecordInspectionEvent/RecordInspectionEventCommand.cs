@@ -1,4 +1,5 @@
 using Normetry.Application.Abstractions;
+using Normetry.Application.Auditing;
 
 namespace Normetry.Application.Inspections.RecordInspectionEvent;
 
@@ -8,6 +9,7 @@ namespace Normetry.Application.Inspections.RecordInspectionEvent;
 /// progress, an unknown inspection or ids that do not belong together). Runs in a scope whose
 /// tenant is the message's.
 /// </summary>
+[NotAudited("Progress of an inspection whose start is audited; the status is on the inspection.")]
 public sealed record RecordInspectionEventCommand(
     Guid MessageId,
     string MessageType,

@@ -1,4 +1,5 @@
 using Normetry.Application.Abstractions;
+using Normetry.Application.Auditing;
 
 namespace Normetry.Application.Documents.RecordIngestion;
 
@@ -8,6 +9,7 @@ namespace Normetry.Application.Documents.RecordIngestion;
 /// Returns the change, or null when the event changed nothing (a redelivery, a late event or an
 /// unknown version). Runs in a scope whose tenant is the message's.
 /// </summary>
+[NotAudited("Progress of an upload, which is audited; the status is on the version.")]
 public sealed record RecordIngestionCommand(
     Guid MessageId,
     string MessageType,

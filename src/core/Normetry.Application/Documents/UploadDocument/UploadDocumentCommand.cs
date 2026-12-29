@@ -1,4 +1,7 @@
+using Normetry.Application.Auditing;
 using Normetry.BuildingBlocks.Cqrs;
+using Normetry.BuildingBlocks.Results;
+using Normetry.Domain.Auditing;
 using Normetry.Domain.Documents;
 
 namespace Normetry.Application.Documents.UploadDocument;
@@ -14,4 +17,9 @@ public sealed record UploadDocumentCommand(
     DocumentType Type,
     UploadedFile? File,
     DateOnly? ExpiresOn = null
-) : ICommand<DocumentResponse>;
+) : ICommand<DocumentResponse>, IAuditedCommand
+{
+    public AuditTarget? Target => new(AuditTargetKinds.Document);
+
+    Guid? IAuditedCommand.CreatedId(Result result) => ((Result<DocumentResponse>)result).Value.Id;
+}

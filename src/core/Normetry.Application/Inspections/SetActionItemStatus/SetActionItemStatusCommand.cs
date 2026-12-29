@@ -1,4 +1,6 @@
+using Normetry.Application.Auditing;
 using Normetry.BuildingBlocks.Cqrs;
+using Normetry.Domain.Auditing;
 using Normetry.Domain.Inspections;
 
 namespace Normetry.Application.Inspections.SetActionItemStatus;
@@ -12,4 +14,7 @@ public sealed record SetActionItemStatusCommand(
     Guid InspectionId,
     Guid ActionItemId,
     ActionItemStatus Status
-) : ICommand<FindingResponse>;
+) : ICommand<FindingResponse>, IAuditedCommand
+{
+    public AuditTarget? Target => new(AuditTargetKinds.ActionItem, ActionItemId);
+}

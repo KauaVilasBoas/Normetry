@@ -1,4 +1,6 @@
+using Normetry.Application.Auditing;
 using Normetry.BuildingBlocks.Cqrs;
+using Normetry.Domain.Auditing;
 using Normetry.Domain.Establishments;
 
 namespace Normetry.Application.Establishments.CreateEstablishment;
@@ -8,4 +10,7 @@ public sealed record CreateEstablishmentCommand(
     string Name,
     EstablishmentType Type,
     Jurisdiction Jurisdiction
-) : ICommand<Guid>;
+) : ICommand<Guid>, IAuditedCommand
+{
+    public AuditTarget? Target => new(AuditTargetKinds.Establishment);
+}
