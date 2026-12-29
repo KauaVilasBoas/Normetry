@@ -28,6 +28,7 @@ The part's `title` is a fallback label for the header while the core's copy load
 - No claim says the action happened. The card is the assistant's whole statement about the action.
 - A live card appears whole, with the record block's fade, once every part before it has finished revealing. Arrival never moves focus.
 - Live and history are one code path. The part places the card and names it; the card then reads the conversation's actions from the core.
+  - The read runs when a conversation's first card is drawn, so a conversation without cards asks the core nothing.
   - When a `proposal` part arrives in a live answer, the web refetches `GET /pending-actions?conversationId=`.
   - Until that read answers, the card shows its header with the part's title and the row "Checking the current status…" with the Small ring. It has no details and no buttons.
   - Once the read answers, the card shows the core's title, details, expiry and buttons.
@@ -62,13 +63,13 @@ The frame is the Record block: `--bg-inset`, `--radius-sm`, no border, full widt
   - Label: 12px `--text-secondary`. Value: 13px `--text-primary`, `wrap-break-word`, tabular.
   - From 640px it is a 1:2 grid; below 640px the label sits above the value.
   - Rows are in the order sent. A row without a string label and value is dropped. With no details the list is left out.
-- **Responsibility sentence** (padding 0/12, 12px above): 13px `--text-secondary`, shown only while the card is pending.
+- **Responsibility sentence** (padding 0/12, 12px above): 13px `--text-secondary`, shown only while Confirm is shown.
 - **Note** (only after a refused or failed confirm, §4): the Inline notice, between the sentence and the buttons.
 - **Buttons** (padding 0/12, 12px above): right-aligned, 8px apart, in this DOM order:
   - Cancel: secondary.
   - Confirm: primary, labelled with the action's verb.
   - Both are 36px tall. The card is `--bg-inset`, so the secondary hovers to `--bg-elevated`; do not pass `onElevated`.
-- **Footer** (padding 8/12/12): 11px `--text-secondary`, tabular, with the expiry (§5). Shown only while pending.
+- **Footer** (padding 8/12/12): 11px `--text-secondary`, tabular, with the expiry (§5). Shown only while Confirm is shown.
 - **Status row** (loading and decided states, §3): the Inline notice in place of the sentence, buttons and footer. It sits on the same `--bg-inset`, so no second surface shows.
 
 Once the core's copy is there, the details stay in every state. A decided card still says what was confirmed, cancelled or left to expire.
@@ -81,15 +82,15 @@ Once the core's copy is there, the details stay in every state. A decided card s
 |---|---|---|
 | Status loading | the read has not answered yet, live or in history | header with the part's title and "Checking the current status…"; no details, no buttons |
 | Pending | status `Pending`, not expired | details, sentence, Cancel and Confirm, expiry footer |
-| Working | the confirm or cancel request is in flight | as pending; the pressed button shows the Small ring and its working label; both buttons are `aria-disabled` and ignore presses; the group is `aria-busy` |
+| Working | the confirm or cancel request is in flight | as pending; the pressed button shows the Small ring and its working label; both buttons are `aria-disabled` and ignore presses, and the one that was not pressed is dimmed as the Disabled control; the group is `aria-busy` |
 | Confirmed | status `Confirmed` | details and the status row with a link to the inspection |
 | Refused by the action's rule | confirm returned the command's own refusal | as pending, with a note saying why; Confirm stays available until expiry |
-| Profile no longer allows it | confirm returned 403 | details, a `Lock` note and Cancel only; Confirm is removed |
+| Profile no longer allows it | confirm returned 403 | details, a `Lock` note and Cancel only; Confirm, the responsibility sentence and the expiry footer are removed |
 | Cancelled | status `Cancelled` | details and the status row |
 | Expired | status `Expired`, or pending past `expiresAt` | details and the status row |
-| Could not be reached | network failure or 5xx on confirm or cancel | as pending, with a note; both buttons stay |
+| Could not be reached | network failure or 5xx on confirm or cancel, and the card is still pending | as pending, with a note; both buttons stay |
 | Status unknown | the read failed, live or in history | the header, the details if an earlier read gave them, and a status row with "Try again"; no Cancel or Confirm |
-| No longer available | 404, or the card's id is missing from the read | the header, the details if known, and the status row; no buttons |
+| No longer available | 404, the card's id is missing from the read, or a status the web does not know | the header, the details if known, and the status row; no buttons |
 
 Rules that tie the states together:
 
@@ -97,10 +98,11 @@ Rules that tie the states together:
 - A refused confirm changes nothing on the server. The card stays pending and the note is local: it is not stored and is gone after a reload.
 - `pending_action.already_decided` and `pending_action.expired` on confirm or cancel are not shown as errors. The web refetches the conversation's cards and shows the status the core returns.
 - After a network failure the outcome is not known, since the request may have reached the core. The web refetches the cards first.
-  - If the refetch answers, the card shows that status.
-  - If it fails too, the card shows "Could not be reached" on the copy it already has. Pressing Confirm again is safe, because the core runs the action at most once.
+  - If the refetch answers with another status, the card shows that status and no note.
+  - If the card is still pending, or the refetch fails too, the card shows "Could not be reached" on the copy it has, so the press always gets an answer. Pressing Confirm again is safe, because the core runs the action at most once.
 - After a successful confirm or cancel, the response's card replaces the cached one.
-- After a 403, Confirm stays removed until the card is mounted again. Cancel remains so the user can clear the card from their pending limit.
+- After a 403, Confirm stays removed until the card is mounted again, and the sentence and the expiry footer go with it: both are about confirming. The group is then not described by a footer. Cancel remains so the user can clear the card from their pending limit.
+- A note stays through the next press and goes when that press is answered.
 - One `setTimeout` per pending card fires at `expiresAt` and flips it to Expired. Nothing else is timed.
 
 ## 4. Copy by state (English)
@@ -135,6 +137,7 @@ Rules that tie the states together:
 | Cancelled | `CircleX` | Cancelled. Nothing was done. | You cancelled this on {when}. |
 | Expired | `TimerOff` | Expired. Nothing was done. | It wasn't confirmed by {when}. Ask again if you still want it. |
 | No longer available | `CircleAlert` | This action is no longer available. | Nothing was done. |
+| A status the web does not know | `CircleAlert` | This action is no longer available. | (none: the web cannot say that nothing was done) |
 | Status unknown | `CircleAlert` | Couldn't load this action's current status. | Check your connection and try again. Button: Try again |
 
 - `{when}` is `dateTime()` of `decidedAt` (of `expiresAt` for Expired). Always the full date and time, as in the record block's footer.
@@ -225,14 +228,14 @@ There is no amber and no red anywhere in the card. An expired proposal needs no 
 
 **Structure**
 
-- The card is `role="group"`, named by the label and the title ("Proposed action, Start a simulated inspection"). While pending it is described by the footer.
+- The card is `role="group"`, named by the label and the title ("Proposed action, Start a simulated inspection"). While Confirm is shown it is described by the footer.
 - It is `aria-busy="true"` while its status loads and while working.
 - The details keep the native `<dl>` semantics.
 - Confirm has `aria-describedby` pointing at the note, when there is one, and then at the responsibility sentence. A screen reader user hears what confirming means on the button itself.
 - Cancel and Confirm keep their visible text as their name. The group gives the context when a conversation holds several cards.
 - The status row and the notes carry no `role="status"` or `role="alert"`. The live region says them once.
 
-**Live region** (the screen's polite region, `announce`; never for a card that arrived with a stored conversation)
+**Live region** (the screen's polite region, `announce`)
 
 | Event | Line |
 |---|---|
@@ -244,15 +247,16 @@ There is no amber and no red anywhere in the card. An expired proposal needs no 
 | Expired while the conversation is open | “{title}” expired. Nothing was done. |
 | A refetch shows another status (decided in another tab) | that status row's title |
 
-- The arrival line is said when the card becomes confirmable, not when its placeholder shows. "Checking the current status…" is not announced.
+- The arrival line is said when the card becomes confirmable, not when its placeholder shows. "Checking the current status…" is not announced. A live card drawn already confirmable, because the read answered while a claim before it was revealing, says it too.
+- A card that came with a stored conversation is silent while it loads: it says neither the arrival line nor a failed read. Once it shows as pending, the user's own press (confirmed, cancelled, refused, denied, could not be reached), its expiry and a status another tab gave it are said, exactly as on a live card.
 - All are polite. Nothing here is urgent enough to interrupt, and after a press the user's focus is already on the control the message describes.
 
 ## 9. At 360px
 
-- The card's content is about 164px wide. Nothing scrolls horizontally.
+- The card's content is about 184px wide. Nothing scrolls horizontally.
 - Details are stacked, label above value, and values wrap.
 - The buttons stack in a column at full width below 640px, Cancel above Confirm, so the visual order matches the DOM order. From 640px they sit in a row, right-aligned.
-- The notice's link or "Try again" wraps under its text.
+- The notice's link or "Try again" takes a line of its own under the text below 640px, and sits on the right from 640px.
 - The card has no inner scroller and no maximum height. It is short, and buttons must never sit inside a scrolling region.
 
 ## 10. Reopened conversation
@@ -260,10 +264,10 @@ There is no amber and no red anywhere in the card. An expired proposal needs no 
 A reopened conversation uses the same path as a live one. There is no separate history rendering.
 
 - The stored part gives the card's place in the answer and its fallback title.
-- One `GET /pending-actions?conversationId=` gives every card's title, details, status, expiry and result. It runs when the conversation opens, and again when a live `proposal` part arrives.
+- One `GET /pending-actions?conversationId=` gives every card's title, details, status, expiry and result. It runs when the conversation's first card is drawn, and again when a live `proposal` part arrives. A conversation without cards does not ask.
 - Until it answers, each card shows its header with "Checking the current status…" and the Small ring.
 - A card that is still pending and not expired is confirmable, exactly as a live one.
-- Cards that came with the stored conversation show with no fade and no announcements.
+- Cards that came with the stored conversation show with no fade and load in silence. What the user then does to one, its expiry and another tab's decision are announced (§8).
 - A card the read does not return shows "This action is no longer available."
 - If the read fails, every card shows "Couldn't load this action's current status." with "Try again".
 
@@ -271,7 +275,7 @@ A reopened conversation uses the same path as a live one. There is no separate h
 
 | Need | Use |
 |---|---|
-| Frame | `RecordBlock` (`ui/display.tsx`), with two new optional props (below) |
+| Frame | `RecordBlock` (`ui/display.tsx`), with three new optional props (below) |
 | Status row and notes | `Notice` (`ui/feedback.tsx`), unchanged; it takes `id` and `tabIndex` as props already |
 | Buttons | `Button` primary and secondary (`ui/buttons.tsx`), without `onElevated` |
 | Working ring | `Spinner surface="mint"` on Confirm, `Spinner` (card surface) on Cancel and in the loading row |
@@ -283,9 +287,10 @@ A reopened conversation uses the same path as a live one. There is no separate h
 | Time | `dateTime()` and `untilReset()` in `copy.ts` |
 | Refusal copy | the existing `copy.inspections` strings named in §4 |
 
-- **`RecordBlock` gains two props:**
+- **`RecordBlock` gains three props:**
   - `icon` (a Lucide icon, default `Database`);
-  - `bounded` (default `true`). `false` drops the 320px maximum height, the scroller and its tab stop.
+  - `bounded` (default `true`). `false` drops the 320px maximum height, the scroller and its tab stop;
+  - `busy`, which sets `aria-busy` on the group (§8).
 - No new primitive. A separate card component would copy the same header, label, title and footer.
 - The card itself (`ProposalPart`) is a chat component, and its state lives in a named hook in `chat/`, as the feature rules ask.
 - `api/contract.ts` gains the part type, the action code, the action tools and the `pending_action.*` problem codes. No literal is compared anywhere else.
@@ -321,13 +326,12 @@ It is a new row in the AI agents group, after "List establishments".
    - a hold on Confirm after a quota refusal;
    - hiding Confirm up front from `/me` (the core's 403 decides);
    - the inspection's live progress inside the card.
-7. **As built:**
-   - `RecordBlock` has a third optional prop, `busy`, which sets `aria-busy` on the group (§8);
-   - the cards are read when a conversation's first card is drawn, so a conversation without cards asks the core nothing, and again when a live `proposal` part arrives;
-   - a stored card says nothing as it loads. Once it has shown as pending, what the user's own press leads to (confirmed, cancelled, a refusal), its expiry and a status another tab gave it are said, as for a live card;
-   - a status the web does not know reads "This action is no longer available.";
-   - the notice's link or "Try again" takes a line of its own below 640px and sits on the right from 640px;
-   - a note stays through the next press and goes when that press is answered.
+7. **A press always gets an answer.** After a network failure or a 5xx, the note shows whenever the card is still pending; only a changed status replaces it (§3).
+8. **A 403 hides what is about confirming.** The sentence and the expiry footer go with Confirm (§3).
+9. **A stored card loads in silence and then speaks like a live one.** A refused Confirm on a reopened card must not be silent to a screen reader (§8, §10).
+10. **The read belongs to the cards.** It runs when the first card is drawn, so a conversation without cards costs no request (§1, §10).
+11. **`RecordBlock` takes `busy`.** The group itself must be `aria-busy`, and the primitive had no way to say so (§11).
+12. **A status the web does not know** reads "This action is no longer available." without "Nothing was done.", which the web cannot know (§4).
 
 ## 14. What must not be done
 
@@ -360,7 +364,7 @@ It is a new row in the AI agents group, after "List establishments".
 
 - [ ] The `proposal` part is read for `id`, `tool` and `title` only.
 - [ ] A live card shows the part's title and "Checking the current status…" until the core's read answers, with no details and no buttons.
-- [ ] A live `proposal` part triggers the read; opening a conversation triggers it once.
+- [ ] A live `proposal` part triggers the read; opening a conversation with a card triggers it once, and one without a card not at all.
 - [ ] Title, details, status and expiry on screen are the core's. A part whose title differs from the core's shows the core's once loaded.
 - [ ] The same component and hook draw a live card and a stored one.
 
@@ -370,10 +374,10 @@ It is a new row in the AI agents group, after "List establishments".
 - [ ] Working: ring and working label on the pressed button, both `aria-disabled`, a second press sends nothing.
 - [ ] Confirmed: mint `CircleCheck`, the confirmed line, and "View inspection" only with `inspections.read` on the selected establishment.
 - [ ] Each refusal in §4 shows its note with the shared second paragraph, and Confirm works again.
-- [ ] 403: `Lock` note, Confirm gone, Cancel still there.
+- [ ] 403: `Lock` note, Confirm, the sentence and the footer gone, Cancel still there.
 - [ ] Cancelled and Expired show their rows with the time, and the details stay.
 - [ ] Expiry flips the card once at `expiresAt` with no countdown.
-- [ ] Network failure on confirm or cancel: the cards are refetched first; the note shows only if that fails too.
+- [ ] Network failure or 5xx on confirm or cancel: the cards are refetched first; a changed status shows with no note, and a card still pending (or a refetch that fails too) shows the note.
 - [ ] `already_decided` and `expired` responses show the core's status, not an error.
 - [ ] A failed read shows "Couldn't load this action's current status." with "Try again" on every card, live or stored, and no Cancel or Confirm.
 - [ ] A card missing from the read shows "This action is no longer available."
@@ -382,13 +386,13 @@ It is a new row in the AI agents group, after "List establishments".
 **Reopened conversation**
 
 - [ ] A pending card in a reopened conversation can be confirmed.
-- [ ] Stored cards show with no fade and no announcements.
+- [ ] Stored cards show with no fade and load in silence; a press on one, its expiry and another tab's decision are announced.
 
 **Keyboard and screen reader**
 
 - [ ] Neither the card's arrival nor its status loading moves focus, and Enter in the composer never confirms.
 - [ ] Tab reaches Cancel before Confirm.
-- [ ] After Confirm, Cancel or expiry, focus that was on a button lands on the status row. After a refusal it stays on Confirm.
+- [ ] After Confirm, Cancel or expiry, focus that was on a button lands on the status row, also when Cancel was the only button left after a 403. After a refusal it stays on Confirm.
 - [ ] After "Try again", focus never lands on Confirm.
 - [ ] The group is named "Proposed action, {title}", is busy while loading and working, and Confirm is described by the note and the sentence.
 - [ ] The arrival line is said once, when the live card becomes confirmable. Each other announcement in §8 is said once, politely.
