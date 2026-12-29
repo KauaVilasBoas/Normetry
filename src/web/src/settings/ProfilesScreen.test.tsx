@@ -403,7 +403,9 @@ describe("profiles tab", () => {
 describe("AI agents group", () => {
   const tool = "mcp.list_establishments";
   const catalog = (...more: string[]) => ({
-    "/permissions": { body: [...allPermissions, tool, ...more].map((name) => ({ name })) },
+    "/permissions": {
+      body: [...allPermissions, tool, "audit.read", ...more].map((name) => ({ name })),
+    },
   });
   const kitchenWith = (...permissions: string[]) => ({
     "/profiles/p-kitchen": { body: { ...kitchen, permissions } },
@@ -436,6 +438,13 @@ describe("AI agents group", () => {
     const group = await within(card).findByRole("group", { name: "AI agents" });
 
     expect(within(card).getAllByRole("group").at(-1)).toBe(group);
+    // The audit trail, which the server lists after the tools, shows above the divider.
+    const audit = within(card).getByRole("group", { name: "Audit trail" });
+    expect(within(card).getAllByRole("group").at(-2)).toBe(audit);
+    expect(audit.parentElement).not.toHaveClass("border-t");
+    expect(
+      within(audit).getByRole("checkbox", { name: "View the audit trail" }),
+    ).toHaveAccessibleDescription("See who changed what in the organization, and when.");
     expect(group).toHaveAccessibleDescription(/^What an AI agent, such as Claude, may do .+MCP/);
     expect(group.parentElement).toHaveClass("border-t");
     const box = within(group).getByRole("checkbox", { name: "List establishments" });

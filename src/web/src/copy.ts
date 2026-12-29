@@ -186,13 +186,17 @@ export const copy = {
     inspections: "Simulated Inspection",
     chat: "Ask the Regulation",
     profiles: "Profiles",
+    audit: "Audit trail",
     mcp: "AI agents",
   } as Record<string, string | undefined>,
   /** The line under an area's legend, for the areas that need one. */
   areaDescriptions: {
     mcp: "What an AI agent, such as Claude, may do on behalf of a person with this profile once they connect it to Normetry (through MCP). The agent never gets more than the person has.",
   } as Record<string, string | undefined>,
-  /** In editor order; an unknown permission shows its name as sent, with no description. */
+  /**
+   * In editor order (the AI agents' tools stay last, under their divider); an unknown permission
+   * shows its name as sent, with no description.
+   */
   permissions: {
     "establishments.read": {
       label: "View establishments",
@@ -237,6 +241,10 @@ export const copy = {
     "profiles.manage": {
       label: "Manage profiles",
       description: "Create, change and delete profiles, and give them to people.",
+    },
+    "audit.read": {
+      label: "View the audit trail",
+      description: "See who changed what in the organization, and when.",
     },
     "mcp.list_establishments": {
       label: "List establishments",
