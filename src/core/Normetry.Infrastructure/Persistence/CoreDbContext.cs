@@ -4,6 +4,7 @@ using Normetry.Domain.Documents;
 using Normetry.Domain.Establishments;
 using Normetry.Domain.Identity;
 using Normetry.Domain.Inspections;
+using Normetry.Domain.PendingActions;
 using Normetry.Domain.Tenancy;
 using Normetry.Domain.Usage;
 using Normetry.Infrastructure.Messaging;
@@ -40,6 +41,8 @@ public sealed class CoreDbContext(DbContextOptions<CoreDbContext> options) : DbC
     public DbSet<InspectionCount> InspectionCounts => Set<InspectionCount>();
 
     public DbSet<AuditEvent> AuditEvents => Set<AuditEvent>();
+
+    public DbSet<PendingAction> PendingActions => Set<PendingAction>();
 
     internal DbSet<OutboxMessage> OutboxMessages => Set<OutboxMessage>();
 
