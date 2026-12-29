@@ -4,6 +4,7 @@ using Lumen.Modularity;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Normetry.Application.Abstractions;
+using Normetry.Application.Auditing;
 using Normetry.Application.Documents;
 using Normetry.Application.Establishments;
 using Normetry.Application.Identity;
@@ -11,6 +12,7 @@ using Normetry.Application.Inspections;
 using Normetry.Application.Tenancy;
 using Normetry.Application.Usage;
 using Normetry.BuildingBlocks.Cqrs;
+using Normetry.Infrastructure.Auditing;
 using Normetry.Infrastructure.Authorization;
 using Normetry.Infrastructure.Messaging;
 using Normetry.Infrastructure.Persistence;
@@ -123,6 +125,7 @@ public static class DependencyInjection
         services.AddScoped<IProfileRepository, ProfileRepository>();
         services.AddScoped<IDocumentRepository, DocumentRepository>();
         services.AddScoped<IInspectionRepository, InspectionRepository>();
+        services.AddScoped<IAuditEventRepository, AuditEventRepository>();
     }
 
     private static void AddDocumentBlobStore(
