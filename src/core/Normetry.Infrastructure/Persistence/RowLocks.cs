@@ -17,6 +17,7 @@ internal static class RowLocks
     // a route reaches under an establishment (documents, inspections).
     private const string IdProperty = "Id";
     private const string EstablishmentIdProperty = "EstablishmentId";
+    private const string UserSubProperty = "UserSub";
 
     /// <summary>Locks the <typeparamref name="TEntity"/> row with this id. Returns whether there is one.</summary>
     public static Task<bool> LockByIdAsync<TEntity>(
@@ -43,9 +44,26 @@ internal static class RowLocks
             cancellationToken
         );
 
+    /// <summary>
+    /// Locks the <typeparamref name="TEntity"/> row with this id when it is the user's: a
+    /// condition next to RLS, so another user's row of the tenant stays unlocked. Returns
+    /// whether there is one.
+    /// </summary>
+    public static Task<bool> LockOfUserAsync<TEntity>(
+        this CoreDbContext db,
+        string userSub,
+        Guid id,
+        CancellationToken cancellationToken
+    )
+        where TEntity : class =>
+        db.LockWhereAsync<TEntity>(
+            [(IdProperty, id), (UserSubProperty, userSub)],
+            cancellationToken
+        );
+
     private static async Task<bool> LockWhereAsync<TEntity>(
         this CoreDbContext db,
-        (string Property, Guid Value)[] equalities,
+        (string Property, object Value)[] equalities,
         CancellationToken cancellationToken
     )
         where TEntity : class
@@ -58,7 +76,7 @@ internal static class RowLocks
         var locked = await db
             .Database.SqlQueryRaw<Guid>(
                 statement,
-                [.. equalities.Select(equality => (object)equality.Value)]
+                [.. equalities.Select(equality => equality.Value)]
             )
             .ToListAsync(cancellationToken);
         return locked.Count > 0;

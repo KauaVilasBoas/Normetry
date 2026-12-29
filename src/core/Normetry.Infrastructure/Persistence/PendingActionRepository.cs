@@ -31,22 +31,13 @@ internal sealed class PendingActionRepository(CoreDbContext db, ITenantContext t
     )
     {
         // The lock carries the user too, so another user's row is not even locked. A second
-        // confirmation waits here and then reads what the first one committed.
-        var locked = await db
-            .Database.SqlQuery<Guid>(
-                $"""
-                SELECT id AS "Value" FROM core.pending_actions
-                WHERE id = {id} AND user_sub = {userSub}
-                FOR UPDATE
-                """
-            )
-            .ToListAsync(cancellationToken);
-        return locked.Count == 0
-            ? null
-            : await db.PendingActions.FirstOrDefaultAsync(
+        // decision waits here and then reads what the first one committed.
+        return await db.LockOfUserAsync<PendingAction>(userSub, id, cancellationToken)
+            ? await db.PendingActions.FirstOrDefaultAsync(
                 action => action.Id == id && action.UserSub == userSub,
                 cancellationToken
-            );
+            )
+            : null;
     }
 
     public async Task<IReadOnlyList<PendingAction>> ListAsync(
@@ -74,6 +65,7 @@ internal sealed class PendingActionRepository(CoreDbContext db, ITenantContext t
         );
     }
 
+    // The partial index on (tenant_id, user_sub, expires_at) for Pending rows serves it.
     public Task<int> CountPendingAsync(
         string userSub,
         DateTimeOffset now,
