@@ -59,6 +59,7 @@ internal sealed class CommandAudit(
         {
             return;
         }
+        AuditEvent? row = null;
         try
         {
             // Whatever the command tracked was rolled back and must not be saved with the row.
@@ -69,7 +70,8 @@ internal sealed class CommandAudit(
             await using var transaction = await db.Database.BeginTransactionAsync(
                 CancellationToken.None
             );
-            db.AuditEvents.Add(Event(command, command.Target, outcome));
+            row = Event(command, command.Target, outcome);
+            db.AuditEvents.Add(row);
             await db.SaveChangesAsync(CancellationToken.None);
             await transaction.CommitAsync(CancellationToken.None);
         }
@@ -78,11 +80,31 @@ internal sealed class CommandAudit(
             // The caller still gets the refusal or the exception it was about to get. Type
             // names only: neither the command's values nor the error's message reach the log.
             // Nothing here may throw.
+            Forget(row);
             logger.LogWarning(
                 "The audit row of a refused {Command} was not written ({Error})",
                 command.GetType().Name,
                 error.GetType().Name
             );
+        }
+    }
+
+    /// <summary>
+    /// Stops tracking a row that was not written, so a later command of the scope does not save
+    /// it with its own change. Never throws.
+    /// </summary>
+    private void Forget(AuditEvent? row)
+    {
+        try
+        {
+            if (row is not null)
+            {
+                db.Entry(row).State = EntityState.Detached;
+            }
+        }
+        catch (Exception)
+        {
+            // The caller's refusal or exception matters more than this row.
         }
     }
 
