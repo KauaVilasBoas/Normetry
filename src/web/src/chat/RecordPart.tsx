@@ -114,7 +114,7 @@ function RecordBody({ view, titleId }: { view: RecordView; titleId: string }) {
       return (
         <dl className="px-3">
           {view.entries.map(([key, value]) => (
-            <div key={key} className="py-1 sm:grid sm:grid-cols-3 sm:gap-3">
+            <div key={key} className="py-1 sm:grid sm:grid-cols-3 sm:items-baseline sm:gap-3">
               <dt className="text-small text-text-secondary">{keyLabel(key)}</dt>
               <dd className="text-body wrap-break-word tabular-nums sm:col-span-2">
                 <Value value={value} />
