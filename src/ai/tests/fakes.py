@@ -255,7 +255,8 @@ class FakeCore:
 
     `results` maps each tool the caller may use to the text it returns, or to a function (its
     signature is the tool's input schema); `denied` names the tools that exist and the caller's
-    profile does not allow, which only `describe_capabilities` shows. A request without the
+    profile does not allow, which only `describe_capabilities` shows; `actions` names the tools
+    (of either kind) that write, `readOnly: false` there. A request without the
     expected bearer token gets 401, `down` refuses every connection and `hang` never answers.
     `requests` holds every HTTP request made, `calls` the (name, arguments) of every tool call
     but the catalog's.
@@ -266,6 +267,7 @@ class FakeCore:
         results: dict[str, str | Callable[..., Any]] | None = None,
         *,
         denied: Sequence[str] = ("latest_findings",),
+        actions: Sequence[str] = (),
         token: str = DELEGATED_TOKEN,
         capabilities: str | None = None,
         down: bool = False,
@@ -276,6 +278,7 @@ class FakeCore:
             {"list_establishments": json.dumps(ESTABLISHMENTS)} if results is None else results
         )
         self.denied, self.token, self.down, self.hang = denied, token, down, hang
+        self.actions = actions
         self.capabilities, self.timeout_seconds = capabilities, timeout_seconds
         self.requests: list[httpx2.Request] = []
 
@@ -304,7 +307,7 @@ class FakeCore:
                     "name": name,
                     "title": name.replace("_", " ").capitalize(),
                     "description": f"Shows the organization's {name}.",
-                    "readOnly": True,
+                    "readOnly": name not in self.actions,
                     "allowed": name in self.results,
                 }
                 for name in (*self.results, *self.denied)

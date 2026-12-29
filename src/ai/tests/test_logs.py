@@ -7,7 +7,8 @@ subprocess), a chat turn over the real app (real retrieval with fake models, a c
 quotes it, the question being its text) and the inspection consumer (`inspections.handle`, the
 real `InspectionWorker`, a judge that quotes it). A second chat turn reads records through the
 core's tools (`fakes.FakeCore`, the real MCP client): the marker is in a tool's argument and in its
-result, one call fails, and the delegated token is a marker of its own. Every log record is
+result, one call fails, and the delegated token is a marker of its own. A third proposes an
+action whose pending action holds the marker (#277). Every log record is
 captured at DEBUG and every span in an in-memory exporter, through the app's own
 `telemetry.instrument`. The marker must reach the answer, the shown data and the findings, and
 neither marker any of the records or spans.
@@ -169,6 +170,30 @@ def test_the_marker_never_reaches_a_log_record_or_a_span(
         assert MARKER in events[0][1]["result"][0]["title"]
         assert core.calls == [("find_documents", {"query": MARKER}), ("list_logs", {})]
         assert MARKER in chat.get(caller, conversation).text
+
+        # A turn that proposes an action: the pending action the core returns carries the
+        # marker in its title and details, and of it only the id leaves the service.
+        proposed = {
+            "id": str(uuid4()),
+            "action": "start_inspection",
+            "title": f"Start an inspection for {MARKER}",
+            "details": [{"label": "Establishment", "value": MARKER}],
+            "status": "Pending",
+        }
+        core = FakeCore(
+            {"start_inspection": json.dumps(proposed)},
+            actions=("start_inspection",),
+            token=DELEGATED,
+        )
+        chat.use(planner=FakePlanner(("start_inspection", {})), connect_tools=core.connect)
+        events = chat.events(replace(caller, delegated_token=DELEGATED), conversation, TEXT)
+        assert events == [
+            (
+                "proposal",
+                {"id": proposed["id"], "tool": "start_inspection", "title": "Start inspection"},
+            ),
+            ("done", {}),
+        ]
 
         # An inspection of the establishment, as the inspection consumer handles a request.
         inspector = InspectionWorker(
