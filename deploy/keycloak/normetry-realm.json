@@ -6,15 +6,6 @@
   "registrationAllowed": false,
   "clientScopes": [
     {
-      "name": "mcp:tools",
-      "description": "Use the Normetry MCP tools the user's profiles allow",
-      "protocol": "openid-connect",
-      "attributes": {
-        "include.in.token.scope": "true",
-        "display.on.consent.screen": "false"
-      }
-    },
-    {
       "name": "basic",
       "description": "OpenID Connect scope for add all basic claims to the token",
       "protocol": "openid-connect",
@@ -425,7 +416,7 @@
       "implicitFlowEnabled": false,
       "directAccessGrantsEnabled": true,
       "defaultClientScopes": ["basic", "profile", "email", "roles", "web-origins", "acr"],
-      "optionalClientScopes": ["mcp:tools"],
+      "optionalClientScopes": [],
       "protocolMappers": [
         {
           "name": "tenant_id",

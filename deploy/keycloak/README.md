@@ -75,7 +75,7 @@ their own tenant from the account console.
   `offline_access`. Its access tokens carry the same claims as `normetry-dev` (same two mappers).
 - `normetry-dev`: public client with only the password grant, for manual testing with curl. Its
   access tokens carry `aud: normetry-api`, `tenant_id`, `name` and `email` (the core shows the last
-  two to the tenant's administrators). Its one optional scope is `mcp:tools`.
+  two to the tenant's administrators). No optional scopes.
 
 ```sh
 curl -s http://localhost:8180/realms/normetry/protocol/openid-connect/token \
@@ -85,25 +85,13 @@ curl -s http://localhost:8180/realms/normetry/protocol/openid-connect/token \
 
 ## Client scopes
 
-`mcp:tools` is the scope the MCP server (`/mcp`, [ADR 015](../../docs/adr/015-lumen-mcp-enforces-mcp-access-over-the-core-permission-store.md))
-requires on every tool. It carries no claim of its own: a token that asked for it lists it in
-`scope`. Only `normetry-dev` may ask for it, as an optional scope, so a token has it only when the
-request says `scope=mcp:tools`. `normetry-web` has no optional scopes and never receives it: the web
-app's tokens cannot use MCP tools. The scope alone grants nothing. The user's profiles must also
-grant the tool's `mcp.*` permission and the permission of the data it reads.
-
-```sh
-TOKEN=$(curl -s http://localhost:8180/realms/normetry/protocol/openid-connect/token \
-  -d grant_type=password -d client_id=normetry-dev -d scope=mcp:tools \
-  -d username=bistro.owner -d password=local-demo-only | jq -r .access_token)
-
-# The API's http address is in the Aspire dashboard (resource "api").
-curl -s "$API/mcp" -H "Authorization: Bearer $TOKEN" \
-  -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' \
-  -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"list_establishments","arguments":{}}}'
-```
+The realm has no scope for the MCP server (`/mcp`). That endpoint accepts only the token the
+core mints for each chat message
+([ADR 018](../../docs/adr/018-chat-reads-records-through-the-internal-mcp-server.md)), so a
+Keycloak token gets 401 there, whatever its client or scopes. To try the tools, ask in the app's
+chat.
 
 A realm file that defines any client scope makes Keycloak skip creating its built-in ones, so the
-file also spells out the six the clients use (`basic`, `profile`, `email`, `roles`, `web-origins`,
+file spells out the six the clients use (`basic`, `profile`, `email`, `roles`, `web-origins`,
 `acr`), copied from a Keycloak 26.6 realm (the version the AppHost runs). `basic` is the one that
 puts `sub` in the token. When upgrading Keycloak, compare them with a fresh realm's.
