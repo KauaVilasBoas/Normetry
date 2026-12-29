@@ -1,5 +1,5 @@
 import type { AnswerPart } from "../api/chat";
-import { partTypes, tools } from "../api/contract";
+import { actionTools, partTypes, tools } from "../api/contract";
 import { copy, format } from "../copy";
 
 /** The organization's records in an answer: what a tool returned, and the two notices. */
@@ -46,7 +46,7 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 const text = (value: unknown) => (typeof value === "string" ? value : "");
 
 /** A label by a key the server sent: own entries only, never `constructor` and the like. */
-const own = <T>(labels: Record<string, T>, key: string) =>
+export const own = <T>(labels: Record<string, T>, key: string) =>
   Object.hasOwn(labels, key) ? labels[key] : undefined;
 
 /** An identifier, which no block shows. */
@@ -140,7 +140,10 @@ export function noticeText(part: NoticePart) {
     ? { title: format(copy.chat.notAllowedTitle, { title }), body: copy.chat.notAllowedBody }
     : {
         title: format(copy.chat.recordsUnavailableTitle, { title }),
-        body: copy.chat.recordsUnavailableBody,
+        // An action that could not be prepared read nothing.
+        body: actionTools.includes(part.tool)
+          ? copy.chat.actionUnavailableBody
+          : copy.chat.recordsUnavailableBody,
       };
 }
 

@@ -32,6 +32,9 @@ export const problemCodes = {
   noIndexedDocuments: "no_indexed_documents",
   lastOwner: "profile.last_owner",
   nameTaken: "profile.name_taken",
+  pendingActionNotFound: "pending_action.not_found",
+  pendingActionAlreadyDecided: "pending_action.already_decided",
+  pendingActionExpired: "pending_action.expired",
 } as const;
 
 /** A document version's `status`. */
@@ -75,18 +78,37 @@ export const severities = { critical: "critical", major: "major", minor: "minor"
 export const sourceTypes = { regulation: "regulation", document: "document" } as const;
 
 /**
- * An answer part's `type` (`chat-api.md`, Parts): a claim, or the organization's records (what a
- * tool returned, a tool the user's profiles do not allow, a result that cannot be shown).
+ * An answer part's `type` (`chat-api.md`, Parts): a claim, the organization's records (what a
+ * tool returned, a tool the user's profiles do not allow, a result that cannot be shown), or an
+ * action proposed for the user to confirm (a reference to the core's pending action).
  */
 export const partTypes = {
   claim: "claim",
   data: "data",
   notAllowed: "not_allowed",
   unavailableData: "unavailable_data",
+  proposal: "proposal",
 } as const;
 
 /** The tools whose `result` has its own renderer; any other gets the generic one. */
 export const tools = { listEstablishments: "list_establishments" } as const;
+
+/** A pending action's `action`: the ones whose Confirm names its verb; any other reads "Confirm". */
+export const actions = { startInspection: "start_inspection" } as const;
+
+/** The tools that propose an action instead of reading records (their notices say so). */
+export const actionTools: readonly string[] = [actions.startInspection];
+
+/** A pending action's `status`. Expired is derived by the core: pending past its expiry. */
+export const pendingActionStatuses = {
+  pending: "Pending",
+  confirmed: "Confirmed",
+  cancelled: "Cancelled",
+  expired: "Expired",
+} as const;
+
+/** A confirmed action's `result.kind`: what it created, for the link the card offers. */
+export const resultKinds = { inspection: "inspection" } as const;
 
 /**
  * The events of an answer stream (`chat-api.md`, Stream): one per part, named by its type, then

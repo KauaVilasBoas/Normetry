@@ -61,7 +61,26 @@ export type AnswerPart =
       type: typeof partTypes.notAllowed | typeof partTypes.unavailableData;
       tool: string;
       title: string;
-    };
+    }
+  /** A reference to a pending action; `title` is only a label until the core's copy loads. */
+  | { type: typeof partTypes.proposal; id: string; tool: string; title: string };
+
+/**
+ * An action the assistant proposed and only the user can confirm (core). `title` and `details`
+ * are written by the core: shown as text, never as markup.
+ */
+export interface PendingAction {
+  id: string;
+  action: string;
+  title: string;
+  details: { label: string; value: string }[];
+  /** `pendingActionStatuses`. */
+  status: string;
+  expiresAt: string;
+  decidedAt: string | null;
+  /** What a confirmed action created (`resultKinds`). */
+  result: { kind: string; id: string; establishmentId: string } | null;
+}
 
 export type ConversationMessage =
   | { id: string; role: "user"; text: string; createdAt: string }
@@ -93,7 +112,22 @@ export const establishmentConversationsPath = (establishmentId: string) =>
 export const conversationMessagesPath = (establishmentId: string, conversationId: string) =>
   `${establishmentConversationsPath(establishmentId)}/${encodeURIComponent(conversationId)}/messages`;
 
+const pendingActionsPath = "/pending-actions";
+/** GET the caller's proposals of a conversation, oldest first. */
+export const conversationPendingActionsPath = (conversationId: string) =>
+  `${pendingActionsPath}?conversationId=${encodeURIComponent(conversationId)}`;
+/** POST, no body: the user's own confirmation, which runs the action. */
+export const confirmPendingActionPath = (id: string) =>
+  `${pendingActionsPath}/${encodeURIComponent(id)}/confirm`;
+/** POST, no body. */
+export const cancelPendingActionPath = (id: string) =>
+  `${pendingActionsPath}/${encodeURIComponent(id)}/cancel`;
+
 export const conversationsKey = ["conversations"];
+export const pendingActionsKey = (conversationId: string | undefined) => [
+  "pending-actions",
+  conversationId,
+];
 export const quotaKey = ["chat-quota"];
 
 /** The caller's conversations in every establishment; the screen filters by establishment. */
@@ -116,6 +150,22 @@ export function useConversation(id: string | undefined) {
     queryKey: ["conversation", id],
     queryFn: () => api.get<Conversation>(conversationPath(id ?? "")),
     enabled: id !== undefined,
+    staleTime: Infinity,
+    gcTime: 0,
+  });
+}
+
+/**
+ * A conversation's confirmation cards, as the core has them now. Unchecked (`unknown[]`): the
+ * card reads each through its guard. Read once per opening, and again when the chat asks (a live
+ * proposal, Try again); dropped when the view closes, so reopening reads the current status.
+ */
+export function usePendingActions(conversationId: string | undefined) {
+  const { api } = useSession();
+  return useQuery({
+    queryKey: pendingActionsKey(conversationId),
+    queryFn: () => api.get<unknown[]>(conversationPendingActionsPath(conversationId ?? "")),
+    enabled: conversationId !== undefined,
     staleTime: Infinity,
     gcTime: 0,
   });

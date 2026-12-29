@@ -108,7 +108,8 @@ export function toClaim(value: unknown): Claim | null {
  * A part the screen may show, else null: an unknown `type`, a claim `toClaim` refuses, or a
  * record part that is not an object. `title` and `result` are kept as sent, for display as text
  * only. A `data` part without a `result` has nothing to draw, so it shows as not available.
- * `readAt` is the time a `data` part's footer gives.
+ * `readAt` is the time a `data` part's footer gives. A proposal keeps its reference only (`id`,
+ * `tool`, the fallback `title`): the card's content is read from the core.
  */
 export function toPart(type: unknown, value: unknown, readAt: string): AnswerPart | null {
   if (type === partTypes.claim) {
@@ -118,13 +119,16 @@ export function toPart(type: unknown, value: unknown, readAt: string): AnswerPar
   if (
     (type !== partTypes.data &&
       type !== partTypes.notAllowed &&
-      type !== partTypes.unavailableData) ||
+      type !== partTypes.unavailableData &&
+      type !== partTypes.proposal) ||
     typeof value !== "object" ||
     value === null
   )
     return null;
-  const { tool, title, result } = value as Record<string, unknown>;
+  const { id, tool, title, result } = value as Record<string, unknown>;
   const named = { tool: isString(tool) ? tool : "", title: isString(title) ? title : "" };
+  if (type === partTypes.proposal)
+    return optionalString(id) ? { type, id: id as string, ...named } : null;
   if (type !== partTypes.data) return { type, ...named };
   return result === undefined
     ? { type: partTypes.unavailableData, ...named }
