@@ -45,6 +45,7 @@ public sealed class CatalogTests
         Assert.Equal(
             [
                 "action_items",
+                "audit_events",
                 "chat_message_counts",
                 "document_versions",
                 "documents",
@@ -78,6 +79,8 @@ public sealed class CatalogTests
         Assert.Equal(
             [
                 "action_items.action_items_tenant ALL app_core",
+                "audit_events.audit_events_insert INSERT app_core",
+                "audit_events.audit_events_select SELECT app_core",
                 "chat_message_counts.chat_message_counts_tenant ALL app_core",
                 "document_versions.document_versions_tenant ALL app_core",
                 "documents.documents_tenant ALL app_core",
@@ -117,6 +120,8 @@ public sealed class CatalogTests
                 "action_items app_core INSERT",
                 "action_items app_core SELECT",
                 "action_items app_core UPDATE",
+                "audit_events app_core INSERT",
+                "audit_events app_core SELECT",
                 "chat_message_counts app_core INSERT",
                 "chat_message_counts app_core SELECT",
                 "chat_message_counts app_core UPDATE",
@@ -354,6 +359,7 @@ public sealed class CatalogTests
         Assert.Contains(applied, id => id.EndsWith("_AddMcpPermissions"));
         Assert.Contains(applied, id => id.EndsWith("_StoreProfilesInLumen"));
         Assert.Contains(applied, id => id.EndsWith("_SeedLumenPermissionCatalog"));
+        Assert.Contains(applied, id => id.EndsWith("_AddAuditEvents"));
         // Lumen's own history is next to its tables, not in public.
         Assert.Equal(
             ["20260714210804_InitialLumenAuthorizationSchemaPostgres"],

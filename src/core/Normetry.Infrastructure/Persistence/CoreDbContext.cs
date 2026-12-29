@@ -1,4 +1,5 @@
 using Microsoft.EntityFrameworkCore;
+using Normetry.Domain.Auditing;
 using Normetry.Domain.Documents;
 using Normetry.Domain.Establishments;
 using Normetry.Domain.Identity;
@@ -37,6 +38,8 @@ public sealed class CoreDbContext(DbContextOptions<CoreDbContext> options) : DbC
     public DbSet<ActionItem> ActionItems => Set<ActionItem>();
 
     public DbSet<InspectionCount> InspectionCounts => Set<InspectionCount>();
+
+    public DbSet<AuditEvent> AuditEvents => Set<AuditEvent>();
 
     internal DbSet<OutboxMessage> OutboxMessages => Set<OutboxMessage>();
 
