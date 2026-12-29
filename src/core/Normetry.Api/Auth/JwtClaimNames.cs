@@ -15,6 +15,21 @@ internal static class JwtClaimNames
     /// <summary>The caller's tenant, the only source of a request's tenant.</summary>
     public const string TenantId = "tenant_id";
 
+    /// <summary>
+    /// Only in a delegated token (<see cref="DelegatedTokens"/>): the establishment of the chat
+    /// conversation it was minted for, which the core loaded under RLS.
+    /// </summary>
+    public const string EstablishmentId = "establishment_id";
+
+    /// <summary>Only in a delegated token: the conversation, as the message's path named it.</summary>
+    public const string ConversationId = "conversation_id";
+
+    /// <summary>The OAuth scopes, space-separated. The MCP tools require <c>mcp:tools</c>.</summary>
+    public const string Scope = "scope";
+
+    /// <summary>The token's own id.</summary>
+    public const string TokenId = "jti";
+
     /// <summary>Display only, like <see cref="PreferredUsername"/> and <see cref="Email"/>.</summary>
     public const string Name = "name";
 

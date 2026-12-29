@@ -4,6 +4,7 @@ using Lumen.Authorization.Contracts;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.IdentityModel.Tokens;
+using Normetry.Api.Mcp;
 using Normetry.Application.Abstractions;
 using Normetry.Infrastructure.Persistence;
 
@@ -17,6 +18,13 @@ public static class Policies
     /// includes it. Fails with 403. Only <c>/me</c> requires it alone.
     /// </summary>
     public const string Tenant = "Tenant";
+
+    /// <summary>
+    /// <see cref="Tenant"/>, authenticated by the delegated token's scheme and no other (ADR 018).
+    /// Only <c>/mcp</c> requires it, and no other endpoint names that scheme, so a delegated token
+    /// is a 401 everywhere else and every other token a 401 on <c>/mcp</c>.
+    /// </summary>
+    public const string Mcp = "Mcp";
 }
 
 internal static class AuthSetup
@@ -86,12 +94,24 @@ internal static class AuthSetup
             .AddJwtBearer(options =>
             {
                 KeepOnlyAuthorityAndAudiences(options, isDevelopment);
+                // The default scheme never reads a request to /mcp: there the delegated scheme
+                // answers for it, so the rate limiter still gets its tenant and user.
+                options.ForwardDefaultSelector = context =>
+                    context.Request.Path.StartsWithSegments(McpSetup.Path)
+                        ? DelegatedTokens.Scheme
+                        : null;
                 options.Events = new JwtBearerEvents
                 {
                     OnMessageReceived = ReadHubTokenFromQueryString,
                     OnTokenValidated = context => RejectUnlistedClient(context, acceptedClients),
                 };
-            });
+            })
+            .AddJwtBearer(DelegatedTokens.Scheme, _ => { });
+        services.AddSingleton<DelegatedTokens>();
+        // After the scheme's own registration, so it replaces what the settings binder read.
+        services
+            .AddOptions<JwtBearerOptions>(DelegatedTokens.Scheme)
+            .Configure<DelegatedTokens>((options, tokens) => tokens.Configure(options));
     }
 
     /// <summary>
@@ -115,6 +135,14 @@ internal static class AuthSetup
         };
         // Back to its default (null), so the metadata address is derived from Authority.
         options.MetadataAddress = null!;
+        options.ClearForwarding();
+        options.RequireHttpsMetadata = !isDevelopment;
+        // Keep claim names as issued (JwtClaimNames): no mapping to WS-* URIs.
+        options.MapInboundClaims = false;
+    }
+
+    /// <summary>No setting may hand a scheme's requests to another scheme.</summary>
+    public static void ClearForwarding(this JwtBearerOptions options) =>
         options.ForwardDefault =
             options.ForwardAuthenticate =
             options.ForwardChallenge =
@@ -122,10 +150,6 @@ internal static class AuthSetup
             options.ForwardSignIn =
             options.ForwardSignOut =
                 null;
-        options.RequireHttpsMetadata = !isDevelopment;
-        // Keep claim names as issued (JwtClaimNames): no mapping to WS-* URIs.
-        options.MapInboundClaims = false;
-    }
 
     /// <summary>
     /// Browsers cannot set headers on a WebSocket, so the SignalR client sends the access token in
@@ -144,10 +168,7 @@ internal static class AuthSetup
     }
 
     /// <summary>A token without exactly one <c>azp</c>, or issued to another client, gets 401.</summary>
-    private static Task RejectUnlistedClient(
-        TokenValidatedContext context,
-        string[] acceptedClients
-    )
+    public static Task RejectUnlistedClient(TokenValidatedContext context, string[] acceptedClients)
     {
         if (
             context.Principal!.FindAll(JwtClaimNames.AuthorizedParty).ToArray()
@@ -176,6 +197,10 @@ internal static class AuthSetup
                 .RequireAssertion(context => context.User.TryGetTenantId(out _))
                 .Build();
             options.AddPolicy(Policies.Tenant, tenant);
+            options.AddPolicy(
+                Policies.Mcp,
+                new AuthorizationPolicyBuilder(DelegatedTokens.Scheme).Combine(tenant).Build()
+            );
 
             // An endpoint that declares no authorization is tenant-scoped, never anonymous.
             options.FallbackPolicy = tenant;
