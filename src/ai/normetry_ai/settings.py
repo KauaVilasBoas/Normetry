@@ -4,8 +4,9 @@ from decimal import Decimal
 from enum import StrEnum
 from pathlib import Path
 from typing import Literal, Self
+from urllib.parse import urlsplit
 
-from pydantic import BaseModel, Field, SecretStr, model_validator
+from pydantic import BaseModel, Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 _CONFIG = SettingsConfigDict(
@@ -215,6 +216,31 @@ class ToolSettings(BaseSettings):
     planner_max_tokens: int = Field(default=1024, gt=0)
     # The planner runs before the regulation answer, so a stuck call would hold every turn.
     planner_timeout_seconds: float = Field(default=15, gt=0)
+
+    @field_validator("core_url")
+    @classmethod
+    def _core_url_is_a_plain_http_address(cls, value: str | None) -> str | None:
+        """The delegated token is sent there, so the address is checked at startup: http or
+        https, a host, and no userinfo, query or fragment. The value is never echoed."""
+        if value is None:
+            return None
+        try:
+            url = urlsplit(value)
+            plain = (
+                url.scheme in ("http", "https")
+                and bool(url.hostname)
+                and url.port != 0  # reading it also refuses a port that is not a number
+                and not (url.username or url.password or "@" in url.netloc)
+                and not (url.query or url.fragment or "?" in value or "#" in value)
+            )
+        except ValueError:
+            plain = False
+        if not plain:
+            raise ValueError(
+                "NORMETRY_CORE_URL must be an http or https URL with a host and no user,"
+                " password, query or fragment"
+            )
+        return value
 
 
 class InspectionSettings(BaseSettings):

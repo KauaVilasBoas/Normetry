@@ -134,12 +134,19 @@ async def connect(
     """An MCP client of the core's /mcp for one turn, as the user the token was minted for.
 
     `timeout_seconds` bounds each request (connecting, and its answer). `transport` is for tests.
+
+    The token goes to the core's origin only. The environment is not trusted: no proxy from
+    HTTP(S)_PROXY or ALL_PROXY and no .netrc. A redirect to another origin is never followed: the
+    MCP transport follows one only within the endpoint's origin (or from http to https on the
+    same host), whatever the client's setting, and the client's own is off as well.
     """
     async with (
         httpx2.AsyncClient(
             headers={"Authorization": f"Bearer {token}"},
             timeout=timeout_seconds,
             transport=transport,
+            trust_env=False,
+            follow_redirects=False,
         ) as http,
         # A failed request fails its own call, so the other picks still get their notice. No
         # cache: nothing read with one user's token is kept for the next turn.
