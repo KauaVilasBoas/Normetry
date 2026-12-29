@@ -45,7 +45,8 @@ namespace Normetry.Migrations.Data
 
                     b.Property<string>("ActorSub")
                         .IsRequired()
-                        .HasColumnType("text")
+                        .HasMaxLength(255)
+                        .HasColumnType("character varying(255)")
                         .HasColumnName("actor_sub");
 
                     b.Property<string>("Channel")

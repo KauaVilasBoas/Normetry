@@ -1,6 +1,7 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using Normetry.Domain.Auditing;
+using Normetry.Domain.Identity;
 
 namespace Normetry.Infrastructure.Persistence.Configurations;
 
@@ -29,6 +30,7 @@ internal sealed class AuditEventConfiguration : IEntityTypeConfiguration<AuditEv
         // No foreign key, not even to the tenant: a row outlives its target and its user.
         builder.HasKey(audit => new { audit.TenantId, audit.Id });
         builder.Property(audit => audit.Id).ValueGeneratedNever();
+        builder.Property(audit => audit.ActorSub).HasMaxLength(User.SubMaxLength);
         builder.Property(audit => audit.Action).HasMaxLength(AuditEvent.ActionMaxLength);
         // The list: one tenant's rows, newest first, a page at a time by keyset.
         builder
