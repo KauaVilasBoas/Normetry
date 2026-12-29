@@ -8,8 +8,12 @@ calls a paid API.
 """
 
 import json
+import threading
 from collections.abc import Callable, Iterator
+from contextlib import contextmanager
 from dataclasses import replace
+from functools import partial
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
 
 import anthropic
@@ -20,6 +24,7 @@ from conftest import TOKEN
 from fakes import DELEGATED_TOKEN, ESTABLISHMENTS, PLANNED, FakeCore, FakePlanner, document_chunk
 from fastapi.testclient import TestClient
 from mcp.types import CallToolResult, TextContent
+from pydantic import ValidationError
 from sqlalchemy import Engine, text
 from test_database import (
     CHAT_SETTINGS,
@@ -38,7 +43,7 @@ from normetry_ai.api import create_app
 from normetry_ai.conversations import tools
 from normetry_ai.db import tenant_transaction
 from normetry_ai.llm.claude import ClaudePlannerModel, ModelUnavailable
-from normetry_ai.settings import AnswerSettings, Settings
+from normetry_ai.settings import AnswerSettings, Settings, ToolSettings
 
 pytestmark = pytest.mark.integration
 
@@ -484,6 +489,153 @@ def test_planner_usage_is_recorded_for_the_caller_with_its_feature(
         PLANNED.input_tokens,
         PLANNED.output_tokens,
     )
+
+
+def test_another_tenant_reads_no_tool_part_of_the_same_conversation_and_user(
+    chat_api: ChatApi, app_ai: Engine
+) -> None:
+    who = caller()
+    chat_api.use(planner=FakePlanner(LIST), connect_tools=FakeCore().connect)
+    conversation = chat_api.create(who)
+    chat_api.events(who, conversation)
+    # The same user id and conversation id, under another tenant.
+    other = replace(who, tenant=person().tenant)
+    parts = text("SELECT tool_parts FROM ai.messages WHERE conversation_id = :id")
+
+    def stored(tenant: Any) -> list[Any]:
+        with tenant_transaction(app_ai, tenant) as connection:
+            return [row.tool_parts for row in connection.execute(parts, {"id": conversation})]
+
+    assert [part["type"] for row in stored(who.tenant) for part in row] == ["data"]
+    assert stored(other.tenant) == []
+    with app_ai.begin() as connection:  # no tenant set
+        assert connection.execute(parts, {"id": conversation}).all() == []
+    assert chat_api.get(other, conversation).status_code == 404
+    assert chat_api.ask(other, conversation).status_code == 404
+    with tenant_transaction(app_ai, other.tenant) as connection:
+        changed = connection.execute(
+            text("SELECT count(*) FROM ai.messages WHERE conversation_id = :id"),
+            {"id": conversation},
+        )
+        assert changed.scalar_one() == 0
+
+
+# --- Where the delegated token may go ----------------------------------------------------------
+
+
+def step_against(connect: tools.Connect) -> tuple[tools.ToolStep, FakePlanner]:
+    planner = FakePlanner(LIST)
+
+    async def run() -> tools.ToolStep:
+        return await tools.tool_step(
+            "Which establishments do we have?",
+            token=DELEGATED_TOKEN,
+            connect=connect,
+            planner=planner,
+            record_usage=lambda usage: None,
+        )
+
+    return anyio.run(run), planner
+
+
+@pytest.mark.parametrize("status", [301, 302, 307, 308])
+def test_a_redirect_to_another_origin_is_not_followed_with_the_token(status: int) -> None:
+    requests: list[httpx2.Request] = []
+
+    def core(request: httpx2.Request) -> httpx2.Response:
+        requests.append(request)
+        return httpx2.Response(status, headers={"Location": "http://elsewhere.example/mcp"})
+
+    connect = partial(
+        tools.connect,
+        "http://127.0.0.1:5080",
+        timeout_seconds=1,
+        transport=httpx2.MockTransport(core),
+    )
+
+    step, planner = step_against(connect)
+
+    assert requests and {request.url.host for request in requests} == {"127.0.0.1"}
+    assert (step.parts, step.search, planner.calls) == ([], True, [])
+
+
+@contextmanager
+def listening() -> Iterator[tuple[str, list[str]]]:
+    """A local HTTP server standing in for a proxy: its address and the request lines it got."""
+    seen: list[str] = []
+
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self) -> None:
+            seen.append(f"{self.command} {self.path} {self.headers.get('Authorization')}")
+            self.send_response(502)
+            self.end_headers()
+
+        do_GET = do_CONNECT = do_POST
+
+        def log_message(self, *args: object) -> None:
+            pass
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        yield f"http://127.0.0.1:{server.server_port}", seen
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_proxy_variables_of_the_environment_do_not_move_the_request(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    with listening() as (proxy, proxied), listening() as (core, received):
+        for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "all_proxy"):
+            monkeypatch.setenv(name, proxy)
+        for name in ("NO_PROXY", "no_proxy"):
+            monkeypatch.delenv(name, raising=False)
+        # The plain client does go through the proxy: the variables are in effect.
+        assert httpx2.post(f"{core}/probe", timeout=5).status_code == 502
+        assert len(proxied) == 1 and received == []
+
+        step, _ = step_against(partial(tools.connect, core, timeout_seconds=2))
+
+    # The core's own address got the request, bearer included; the proxy saw nothing more.
+    assert len(proxied) == 1
+    assert received and all(
+        line.startswith("POST /mcp ") and line.endswith(f"Bearer {DELEGATED_TOKEN}")
+        for line in received
+    )
+    assert step.parts == [] and step.search  # this "core" answers 502: a turn without tools
+
+
+@pytest.mark.parametrize(
+    "url", ["http://core:5080", "https://core.internal/", "http://127.0.0.1:5080/base", None]
+)
+def test_the_core_url_may_be_a_plain_http_address_or_unset(url: str | None) -> None:
+    assert ToolSettings(core_url=url, _env_file=None).core_url == url
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "",
+        "core:5080",
+        "ftp://core/",
+        "file:///etc/passwd",
+        "http://",
+        "http:///mcp",
+        "http://user:secret-password@core/",
+        "http://user@core/",
+        "http://core/?next=http://elsewhere.example",
+        "http://core/#fragment",
+        "http://core:port/",
+    ],
+)
+def test_a_core_url_that_is_not_a_plain_http_address_stops_the_app(url: str) -> None:
+    with pytest.raises(ValidationError) as error:
+        ToolSettings(core_url=url, _env_file=None)
+
+    assert "NORMETRY_CORE_URL must be an http or https URL" in str(error.value)
+    assert "secret-password" not in str(error.value)
 
 
 # --- The Claude planner adapter, on a mocked transport -----------------------------------------
