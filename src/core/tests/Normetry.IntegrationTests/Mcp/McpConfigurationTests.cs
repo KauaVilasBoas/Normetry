@@ -9,6 +9,7 @@ using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Routing;
+using Microsoft.AspNetCore.Routing.Patterns;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
@@ -298,6 +299,37 @@ public sealed class McpConfigurationTests(ApiFactory factory) : IClassFixture<Ap
 
         Assert.Equal(HttpStatusCode.Unauthorized, header.StatusCode);
         Assert.Equal(HttpStatusCode.Unauthorized, query.StatusCode);
+    }
+
+    /// <summary>
+    /// The default scheme hands every request under <c>/mcp</c> to the delegated scheme, by path
+    /// (<c>ForwardDefaultSelector</c>). So nothing but the MCP endpoint may answer there: an
+    /// action mapped under <c>/mcp</c>, or a route whose first segment is a parameter or a
+    /// catch-all and so matches it, would be authenticated by the chat's token.
+    /// </summary>
+    [Fact]
+    public void No_other_endpoint_has_a_route_that_can_match_a_path_under_mcp()
+    {
+        var others = factory
+            .Services.GetRequiredService<EndpointDataSource>()
+            .Endpoints.OfType<RouteEndpoint>()
+            .Where(endpoint =>
+                endpoint
+                    .Metadata.GetOrderedMetadata<IAuthorizeData>()
+                    .All(data => data.Policy != Policies.Mcp)
+            )
+            .ToArray();
+
+        Assert.NotEmpty(others);
+        Assert.All(others, endpoint =>
+        {
+            // A route with no segment is the root only.
+            if (endpoint.RoutePattern.PathSegments is [var first, ..])
+            {
+                var literal = Assert.IsType<RoutePatternLiteralPart>(Assert.Single(first.Parts));
+                Assert.NotEqual("mcp", literal.Content.ToLowerInvariant());
+            }
+        });
     }
 
     [Fact]
