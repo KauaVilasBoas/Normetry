@@ -81,6 +81,12 @@ public static class DependencyInjection
         services.AddHostedService<RuntimeRoleCheck>();
         services.AddScoped(typeof(IPipelineBehavior<,>), typeof(TransactionBehavior<,>));
         services.AddScoped<AfterCommit>();
+        // The audit trail (ADR 017): the behavior writes a row per audited command, and the
+        // scope's origin says through which channel it came. One instance behind both types, so
+        // what a chat confirmation sets (#277) is what the row reads.
+        services.AddScoped<CommandAudit>();
+        services.AddScoped<AuditOrigin>();
+        services.AddScoped<IAuditOrigin>(provider => provider.GetRequiredService<AuditOrigin>());
     }
 
     /// <summary>

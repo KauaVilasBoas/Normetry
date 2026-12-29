@@ -2,6 +2,8 @@ using Microsoft.EntityFrameworkCore;
 using Normetry.Application.Inspections;
 using Normetry.BuildingBlocks.Cqrs;
 using Normetry.BuildingBlocks.Results;
+using Normetry.Domain.Auditing;
+using Normetry.Infrastructure.Auditing;
 using Normetry.Infrastructure.Persistence.Configurations;
 using Npgsql;
 
@@ -13,10 +15,13 @@ namespace Normetry.Infrastructure.Persistence;
 /// exception rolls back, and a query never commits. A unique index that refuses the save in a
 /// race the handler's own check cannot see (two concurrent requests) becomes that index's
 /// refusal instead of a 500. After the commit it runs the scope's <see cref="AfterCommit"/> work.
+/// It also leaves the command's audit row (<see cref="CommandAudit"/>, ADR 017): with the change
+/// when it succeeded, and alone, after the rollback, when it was refused or threw.
 /// </summary>
 internal sealed class TransactionBehavior<TRequest, TResult>(
     CoreDbContext db,
-    AfterCommit afterCommit
+    AfterCommit afterCommit,
+    CommandAudit audit
 ) : IPipelineBehavior<TRequest, TResult>
     where TRequest : IRequest<TResult>
     where TResult : Result, IFailureFactory<TResult>
@@ -39,10 +44,40 @@ internal sealed class TransactionBehavior<TRequest, TResult>(
         CancellationToken cancellationToken
     )
     {
+        TResult result;
+        try
+        {
+            result = await RunAsync(request, next, cancellationToken);
+        }
+        catch
+        {
+            await audit.RefusedAsync(request, AuditEvent.Unexpected);
+            throw;
+        }
+        if (!result.IsSuccess)
+        {
+            await audit.RefusedAsync(request, result.Error.Code);
+        }
+        else if (!IsQuery)
+        {
+            afterCommit.Run();
+        }
+        return result;
+    }
+
+    // The transaction is gone when this returns or throws: committed, or rolled back by its
+    // disposal, so the audit row of a refusal gets a transaction of its own.
+    private async Task<TResult> RunAsync(
+        TRequest request,
+        Func<Task<TResult>> next,
+        CancellationToken cancellationToken
+    )
+    {
         await using var transaction = await db.Database.BeginTransactionAsync(cancellationToken);
         var result = await next();
         if (result.IsSuccess && !IsQuery)
         {
+            audit.Succeeded(request, result);
             try
             {
                 await db.SaveChangesAsync(cancellationToken);
@@ -61,7 +96,6 @@ internal sealed class TransactionBehavior<TRequest, TResult>(
                 return TResult.Failure(refusal);
             }
             await transaction.CommitAsync(cancellationToken);
-            afterCommit.Run();
         }
         return result;
     }
