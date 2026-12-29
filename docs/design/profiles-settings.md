@@ -152,6 +152,7 @@ The breakpoint is `md`, 768px, the same as `media.list` in chat. Main scrolls, u
 | `establishments.manage` | Nothing yet: the screen doesn't exist |
 | `profiles.read` | Settings (nav item, read-only Profiles tab) |
 | `profiles.manage` | New profile, Rename, Delete, permission checkboxes and Save, the users' Profiles menus |
+| `audit.read` | Nothing yet: the screen doesn't exist |
 | `mcp.*` | Nothing in the web app: what an AI agent connected by the person may do (§10) |
 
 **Refused and no-access states.** All render in main as a `Message` inside a card (`p-5 max-w-160`, like the establishments card) with `Lock` 20 `text-neutral`:
@@ -198,6 +199,7 @@ The breakpoint is `md`, 768px, the same as `media.list` in chat. Main scrolls, u
 | Ask the Regulation | `chat.ask` | Ask questions | Ask about the regulation that applies to an establishment. |
 | Profiles | `profiles.read` | View profiles | See profiles, their permissions and who holds them. |
 | | `profiles.manage` | Manage profiles | Create, change and delete profiles, and give them to people. |
+| Audit trail | `audit.read` | View the audit trail | See who changed what in the organization, and when. |
 | AI agents | `mcp.list_establishments` | List establishments | Lets the agent see the organization's establishments. |
 
 **Name dialog**
@@ -267,7 +269,7 @@ Below 768px, the back link "Profiles" comes first on the detail route.
 
 The catalog's `mcp` area holds one permission per MCP tool. The editor shows it as the group "AI agents": what an AI agent may do for a person with the profile.
 
-**Layout.** The last known group, after Profiles, inside a wrapper with a 1px `--border` top edge and 16px above the legend (the border is on the wrapper: a legend interrupts a fieldset's own border). Under the legend, one intro line, 12px `text-text-secondary`, `max-w-160`, full width above the rows; the fieldset points at it with `aria-describedby`. Rows are the Checkbox and Read-only rows of §3, two columns from 1280px. No icon on the legend or the rows: no other legend has one.
+**Layout.** The last known group, after Audit trail, inside a wrapper with a 1px `--border` top edge and 16px above the legend (the border is on the wrapper: a legend interrupts a fieldset's own border). Under the legend, one intro line, 12px `text-text-secondary`, `max-w-160`, full width above the rows; the fieldset points at it with `aria-describedby`. Rows are the Checkbox and Read-only rows of §3, two columns from 1280px. No icon on the legend or the rows: no other legend has one.
 
 **Missing permission.** A tool also needs the permission for the data it reads (`toolRequirements` in `settings/profiles.ts`). Granting the tool does not grant it.
 
