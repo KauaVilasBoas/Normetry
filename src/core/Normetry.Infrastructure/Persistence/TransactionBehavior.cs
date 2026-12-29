@@ -16,7 +16,9 @@ namespace Normetry.Infrastructure.Persistence;
 /// race the handler's own check cannot see (two concurrent requests) becomes that index's
 /// refusal instead of a 500. After the commit it runs the scope's <see cref="AfterCommit"/> work.
 /// It also leaves the command's audit row (<see cref="CommandAudit"/>, ADR 017): with the change
-/// when it succeeded, and alone, after the rollback, when it was refused or threw.
+/// when it succeeded, and alone, after the rollback, when it was refused or threw. A request
+/// cancelled before its handler returned rolls back and leaves no row; once the handler returned
+/// success, the save and the commit no longer follow the request's cancellation.
 /// </summary>
 internal sealed class TransactionBehavior<TRequest, TResult>(
     CoreDbContext db,
@@ -49,7 +51,11 @@ internal sealed class TransactionBehavior<TRequest, TResult>(
         {
             result = await RunAsync(request, next, cancellationToken);
         }
-        catch
+        // A request its caller cancelled is not a failure of the command: it leaves no row.
+        catch (Exception error)
+            when (error is not OperationCanceledException
+                || !cancellationToken.IsCancellationRequested
+            )
         {
             await audit.RefusedAsync(request, AuditEvent.Unexpected);
             throw;
@@ -78,9 +84,13 @@ internal sealed class TransactionBehavior<TRequest, TResult>(
         if (result.IsSuccess && !IsQuery)
         {
             audit.Succeeded(request, result);
+            // Not the request's token from here on: the handler is done, and what it already
+            // did outside this transaction (a profile change Lumen saved, a stored blob) must
+            // not be left in effect, with no row or an "unexpected" one, by a caller who went
+            // away.
             try
             {
-                await db.SaveChangesAsync(cancellationToken);
+                await db.SaveChangesAsync(CancellationToken.None);
             }
             catch (DbUpdateException error)
                 when (error.InnerException
@@ -95,7 +105,7 @@ internal sealed class TransactionBehavior<TRequest, TResult>(
                 // The transaction is aborted; disposing it rolls back.
                 return TResult.Failure(refusal);
             }
-            await transaction.CommitAsync(cancellationToken);
+            await transaction.CommitAsync(CancellationToken.None);
         }
         return result;
     }
