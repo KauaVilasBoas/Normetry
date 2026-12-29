@@ -582,6 +582,38 @@ describe("AI agents group", () => {
     await expectNoAxeViolations();
   });
 
+  it("lists Propose an inspection after List establishments, with what it still needs", async () => {
+    const propose = "mcp.start_inspection";
+    renderSettings(
+      { ...catalog(propose), ...kitchenWith("chat.ask", propose) },
+      { ...kitchenPath, width: 360 },
+    );
+    const group = await within(await editor("Kitchen lead")).findByRole("group", {
+      name: "AI agents",
+    });
+
+    expect(group).toHaveAccessibleDescription(
+      /An agent never changes anything on its own: an action waits for the person to confirm it\.$/,
+    );
+    expect(within(group).getAllByRole("checkbox")).toHaveLength(2);
+    const box = within(group).getByRole("checkbox", { name: "Propose an inspection" });
+    expect(within(group).getAllByRole("checkbox").at(-1)).toBe(box);
+    const needsRun = "Won't work yet: this profile also needs “Run inspections”.";
+    expect(box).toBeChecked();
+    expect(box).toHaveAccessibleDescription(
+      `Lets the agent prepare a simulated inspection. It starts only after the person confirms it in Normetry. ${needsRun}`,
+    );
+    await expectNoAxeViolations();
+
+    await userEvent.click(
+      within(await editor("Kitchen lead")).getByRole("checkbox", { name: "Run inspections" }),
+    );
+    expect(within(group).queryByText(needsRun)).toBeNull();
+    expect(
+      screen.getByText("“Propose an inspection” no longer needs anything else."),
+    ).toBeInTheDocument();
+  });
+
   it("does not render without an mcp permission in the catalog", async () => {
     renderSettings({}, kitchenPath);
     const card = await editor("Kitchen lead");

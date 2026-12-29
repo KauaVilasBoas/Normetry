@@ -191,7 +191,7 @@ export const copy = {
   } as Record<string, string | undefined>,
   /** The line under an area's legend, for the areas that need one. */
   areaDescriptions: {
-    mcp: "What an AI agent, such as Claude, may do on behalf of a person with this profile once they connect it to Normetry (through MCP). The agent never gets more than the person has.",
+    mcp: "What an AI agent, such as Claude, may do on behalf of a person with this profile once they connect it to Normetry (through MCP). The agent never gets more than the person has. An agent never changes anything on its own: an action waits for the person to confirm it.",
   } as Record<string, string | undefined>,
   /**
    * In editor order (the AI agents' tools stay last, under their divider); an unknown permission
@@ -249,6 +249,11 @@ export const copy = {
     "mcp.list_establishments": {
       label: "List establishments",
       description: "Lets the agent see the organization's establishments.",
+    },
+    "mcp.start_inspection": {
+      label: "Propose an inspection",
+      description:
+        "Lets the agent prepare a simulated inspection. It starts only after the person confirms it in Normetry.",
     },
   } as Record<string, { label: string; description: string } | undefined>,
   users: {
