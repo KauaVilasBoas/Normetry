@@ -77,7 +77,7 @@ internal sealed class CommandAudit(
         {
             // The caller still gets the refusal or the exception it was about to get. Type
             // names only: neither the command's values nor the error's message reach the log.
-            db.ChangeTracker.Clear();
+            // Nothing here may throw.
             logger.LogWarning(
                 "The audit row of a refused {Command} was not written ({Error})",
                 command.GetType().Name,
