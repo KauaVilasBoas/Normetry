@@ -64,6 +64,26 @@ const confirmed = (overrides: object = {}) =>
   });
 const cancelled = card({ status: "Cancelled", decidedAt: "2026-12-29T15:46:00" });
 
+const passage = "Os alimentos devem ser conservados sob refrigeração.";
+const claim = {
+  text: "Keep cold foods under refrigeration at all times.",
+  language: "en",
+  citations: [
+    {
+      id: "cit-1",
+      sourceTitle: "Anvisa RDC 216/2004",
+      sourceVersion: "2004",
+      language: "pt",
+      sectionPath: "4.8.15",
+      text: passage,
+      quote: passage,
+      quoteStart: 0,
+      quoteEnd: passage.length,
+      officialUrl: null,
+    },
+  ],
+};
+
 const cards = "/pending-actions?conversationId=c-1";
 const confirmRoute = "POST /pending-actions/a-1/confirm";
 const cancelRoute = "POST /pending-actions/a-1/cancel";
@@ -231,6 +251,8 @@ describe("a live card", () => {
       [cards]: [{ body: [cancelled] }, { body: [cancelled, card({ id: "a-2" })] }],
       "POST /ai/establishments/e-lisboa/conversations/c-1/messages": () => {
         const stream = sseResponse();
+        // The claim reveals word by word, so the card is drawn after the read has answered.
+        stream.send("claim", claim);
         stream.send("proposal", second);
         stream.send("done", {});
         return Promise.resolve(stream.response);
@@ -243,6 +265,11 @@ describe("a live card", () => {
     expect(await screen.findByRole("button", { name: "Start inspection" })).toBeVisible();
     expect(calls(fetch, cards)).toHaveLength(2);
     expect(screen.getAllByRole("group", { name: `Proposed action ${title}` })).toHaveLength(2);
+    await waitFor(() =>
+      expect(announced().filter((line) => line?.startsWith("Proposed action:"))).toEqual([
+        `Proposed action: ${title}. Nothing has been done yet. Confirm or cancel it in the conversation.`,
+      ]),
+    );
   });
 });
 
@@ -343,14 +370,16 @@ describe("a reopened conversation", () => {
       "of a status the web does not know",
       card({ status: "Held" }),
       "This action is no longer available.",
-      "Nothing was done.",
+      undefined,
     ],
   ])("shows a card that is %s with no control", async (_, sent, row, line) => {
     openStored({ [cards]: { body: [sent] } });
 
     expect(await screen.findByText(row)).toBeVisible();
     const shown = await screen.findByRole("group", { name: /^Proposed action/ });
-    expect(within(shown).getByText(line)).toBeVisible();
+    if (line) expect(within(shown).getByText(line)).toBeVisible();
+    // A status the web does not know may have done something.
+    else expect(within(shown).queryByText("Nothing was done.")).toBeNull();
     expect(within(shown).queryByRole("button")).toBeNull();
     expect(within(shown).queryByRole("link")).toBeNull();
     expect(within(shown).queryByText(sentence)).toBeNull();
@@ -467,6 +496,8 @@ describe("confirming and cancelling", () => {
     expect(working).toHaveAttribute("aria-disabled", "true");
     expect(working).not.toBeDisabled();
     expect(button("Cancel")).toHaveAttribute("aria-disabled", "true");
+    expect(button("Cancel")).toHaveClass("opacity-50");
+    expect(working).not.toHaveClass("opacity-50");
     expect(shown).toHaveAttribute("aria-busy", "true");
     expect(calls(fetch, "/pending-actions/a-1/confirm")).toHaveLength(1);
     expect(calls(fetch, "/pending-actions/a-1/cancel")).toHaveLength(0);
@@ -568,6 +599,7 @@ describe("confirming and cancelling", () => {
     openStored({
       [cards]: { body: [card()] },
       [confirmRoute]: problem(403, "permission.denied"),
+      [cancelRoute]: { body: cancelled },
     });
     const shown = await group();
 
@@ -581,11 +613,18 @@ describe("confirming and cancelling", () => {
     expect(within(shown).queryByText(again)).toBeNull();
     expect(within(shown).queryByRole("button", { name: "Start inspection" })).toBeNull();
     expect(within(shown).queryByRole("link")).toBeNull();
+    // What is about confirming goes with Confirm.
+    expect(within(shown).queryByText(sentence)).toBeNull();
+    expect(within(shown).queryByText(footer)).toBeNull();
+    expect(shown).not.toHaveAccessibleDescription();
     expect(announced()).toEqual([head, line]);
     await expectNoAxeViolations();
 
     await userEvent.tab();
     expect(button("Cancel")).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+
+    await waitFor(() => expect(notice("Cancelled. Nothing was done.")).toHaveFocus());
   });
 
   it.each([
@@ -603,6 +642,27 @@ describe("confirming and cancelling", () => {
     expect(await screen.findByText("Confirmed. The inspection was requested.")).toBeVisible();
     expect(screen.queryByText("Couldn't reach Normetry.")).toBeNull();
     expect(calls(fetch, cards)).toHaveLength(2);
+  });
+
+  it.each([
+    ["the network fails", offline],
+    ["the core answers 5xx", { status: 503 }],
+  ])("says it could not be reached when %s and the card is still pending", async (_, failure) => {
+    const fetch = openStored({ [cards]: { body: [card()] }, [confirmRoute]: failure });
+    const shown = await group();
+    const confirm = button("Start inspection");
+
+    confirm.focus();
+    await userEvent.keyboard("{Enter}");
+
+    const head = "Couldn't reach Normetry.";
+    const line = "This may not have gone through. Check your connection and try again.";
+    expect(await within(shown).findByText(head)).toBeVisible();
+    expect(calls(fetch, cards)).toHaveLength(2);
+    expect(confirm).toHaveFocus();
+    expect(confirm).toHaveAccessibleDescription([head, line, sentence].join(" "));
+    expect(button("Cancel")).toBeVisible();
+    expect(announced()).toEqual([head, line]);
   });
 
   it.each([

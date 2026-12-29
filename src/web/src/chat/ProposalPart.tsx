@@ -44,6 +44,8 @@ const noteIcons: Record<ProposalNote["kind"], ReactNode> = {
 const inCard = "pb-0";
 const noticeAction = "w-full sm:w-auto";
 const held = "aria-disabled:hover:bg-transparent";
+// The button that was not pressed, while the other works: the Disabled control.
+const dimmed = "opacity-50";
 
 /**
  * A confirmation card in an answer: an action the assistant proposed, which runs only when the
@@ -70,8 +72,10 @@ export function ProposalPart({
   const noteId = `${titleId}-note`;
   const sentenceId = `${titleId}-sentence`;
   const card = useProposal({ part, conversationId, establishmentId, live, announce });
-  useRefocusWhenGone(card.confirmShown, statusId, noteId, sentenceId);
-  useRefocusWhenGone(card.state === "unknown", statusId, sentenceId);
+  // Confirm went away (a 403 leaves the note), the buttons did, or Try again did.
+  useRefocusWhenGone(card.confirmShown, statusId, noteId);
+  useRefocusWhenGone(card.state === "pending", statusId);
+  useRefocusWhenGone(card.state === "unknown", statusId, sentenceId, noteId);
 
   const say = copy.chat.proposal;
   const labels = confirmLabels(card.action?.action);
@@ -90,7 +94,7 @@ export function ProposalPart({
       {card.details.length > 0 && (
         <dl className="px-3">
           {card.details.map(({ label, value }, index) => (
-            <div key={index} className="py-1 sm:grid sm:grid-cols-3 sm:gap-3">
+            <div key={index} className="py-1 sm:grid sm:grid-cols-3 sm:items-baseline sm:gap-3">
               <dt className="text-small text-text-secondary">{label}</dt>
               <dd className="text-body wrap-break-word tabular-nums sm:col-span-2">{value}</dd>
             </div>
@@ -99,9 +103,11 @@ export function ProposalPart({
       )}
       {card.state === "pending" ? (
         <>
-          <p id={sentenceId} tabIndex={-1} className="mt-3 px-3 text-body text-text-secondary">
-            {say.sentence}
-          </p>
+          {card.confirmShown && (
+            <p id={sentenceId} tabIndex={-1} className="mt-3 px-3 text-body text-text-secondary">
+              {say.sentence}
+            </p>
+          )}
           {card.note && (
             <Notice
               id={noteId}
@@ -120,7 +126,7 @@ export function ProposalPart({
             <Button
               variant="secondary"
               aria-disabled={busy}
-              className={held}
+              className={`${held} ${card.working === "confirm" ? dimmed : ""}`}
               onClick={busy ? undefined : card.cancel}
             >
               {card.working === "cancel" && <Spinner />}
@@ -131,7 +137,7 @@ export function ProposalPart({
                 variant="primary"
                 aria-disabled={busy}
                 aria-describedby={card.note ? `${noteId} ${sentenceId}` : sentenceId}
-                className="aria-disabled:hover:bg-mint"
+                className={`aria-disabled:hover:bg-mint ${card.working === "cancel" ? dimmed : ""}`}
                 onClick={busy ? undefined : card.confirm}
               >
                 {card.working === "confirm" && <Spinner surface="mint" />}
