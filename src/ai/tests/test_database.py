@@ -1340,12 +1340,19 @@ class ChatApi:
         rewrite: FakeRewrite | None = None,
         planner: tools.PlannerModel | None = None,
         connect_tools: tools.Connect | None = None,
+        tool_step_timeout_seconds: float = 10,
     ) -> None:
         self.model = model or FakeClaims(COLD_CLAIM)
         self.retriever = retriever or FakeRetriever(COLD, HOT)
         self.rewrite = rewrite or FakeRewrite()
         chat = Chat(
-            self.model, self.rewrite, CHAT_SETTINGS, HISTORY_SETTINGS, planner, connect_tools
+            self.model,
+            self.rewrite,
+            CHAT_SETTINGS,
+            HISTORY_SETTINGS,
+            planner,
+            connect_tools,
+            tool_step_timeout_seconds,
         )
         overrides = self.client.app.dependency_overrides
         overrides[get_chat] = lambda: chat

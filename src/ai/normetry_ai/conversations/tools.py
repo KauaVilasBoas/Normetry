@@ -13,6 +13,7 @@ Three rules hold the step together:
   to the core as given (the core validates them, and takes the establishment from the token).
 - Any failure (no URL, no token, no planner, connection, protocol, timeout) means the turn has no
   tools and is answered from the regulation as before. Nothing is retried.
+- The whole step has one deadline, so slow tools delay the regulation answer by that much at most.
 
 The token is a credential: it goes into the Authorization header of the requests to the core's
 /mcp and nowhere else. Nothing here logs a prompt, a pick's arguments or a result.
@@ -29,6 +30,7 @@ from typing import Any, Protocol
 from uuid import uuid4
 from xml.sax.saxutils import escape
 
+import anyio
 import httpx2
 from mcp import Client
 from mcp.client.streamable_http import streamable_http_client
@@ -168,40 +170,59 @@ async def tool_step(
     connect: Connect | None,
     planner: PlannerModel | None,
     record_usage: Callable[[Usage], None],
+    timeout_seconds: float,
 ) -> ToolStep:
     """Pick tools for the standalone `question` and call the allowed picks.
 
     Parts come in this order: one per allowed pick, in the planner's order (`data`, or
-    `unavailable_data` when the call failed or its result cannot be shown), then one `not_allowed`
-    per tool picked that the user's profile does not allow (nothing is called for it). `search`
-    is False only when the step showed something and the planner did not also pick
-    `search_regulation`. Never raises for a failure of the tools: the step is then empty.
+    `unavailable_data` when the call failed, its result cannot be shown or it was not reached),
+    then one `not_allowed` per tool picked that the user's profile does not allow (nothing is
+    called for it). `search` is False only when the step showed something and the planner did not
+    also pick `search_regulation`. Never raises for a failure of the tools: the step is then empty.
+
+    `timeout_seconds` is one deadline for the whole step (connecting, the catalog, the planner
+    and the calls), so slow tools never hold the regulation answer longer than that. When it
+    passes, what was read stands, every call not finished is `unavailable_data`, and a step
+    that had picked nothing yet is empty.
     """
     step = ToolStep()
     if token is None or connect is None or planner is None:
         return step
+    offered = 0
+    picks: list[tuple[str, dict[str, Any]]] = []
+    calls: list[tuple[Tool, dict[str, Any]]] = []
+    results: list[dict[str, Any]] = []
+    denied: list[Tool] = []
     try:
-        async with connect(token) as client:
-            catalog = await _catalog(client)
-            if not catalog:  # nothing to pick from: no planner call
-                return step
-            picks = await _plan(question, catalog, planner, record_usage)
-            known = [(catalog[name], arguments) for name, arguments in picks if name in catalog]
-            for tool, arguments in [pick for pick in known if pick[0].allowed][:MAX_CALLS]:
-                step.parts.append(await _call(client, tool, arguments))
-            denied = dict.fromkeys(tool for tool, _ in known if not tool.allowed)
-            step.parts += [_notice(PartType.NOT_ALLOWED, tool) for tool in denied]
-            step.search = not step.parts or any(name == SEARCH_REGULATION for name, _ in picks)
-            logger.info(
-                "Chat tools: offered=%d picked=%d shown=%d search=%s",
-                len(catalog),
-                len(picks),
-                len(step.parts),
-                step.search,
-            )
+        # The scope is entered and left in this task, around the MCP client: on the deadline the
+        # client is closed by the same cancellation, with nothing of it left running.
+        with anyio.move_on_after(timeout_seconds) as deadline:
+            async with connect(token) as client:
+                catalog = await _catalog(client)
+                offered = len(catalog)
+                if catalog:  # with nothing to pick from, no planner call
+                    picks = await _plan(question, catalog, planner, record_usage)
+                    known = [(catalog[name], args) for name, args in picks if name in catalog]
+                    denied = list(dict.fromkeys(tool for tool, _ in known if not tool.allowed))
+                    calls = [pick for pick in known if pick[0].allowed][:MAX_CALLS]
+                    for tool, arguments in calls:
+                        results.append(await _call(client, tool, arguments))
+        if deadline.cancelled_caught:
+            logger.warning("Chat tools stopped at the deadline of %.1f s", timeout_seconds)
     except Exception as error:
         # The type only: an error's text can carry the core's address or a result.
         logger.warning("Chat tools unavailable: %s", type(error).__name__)
+    # A call the step did not finish (the deadline, the connection lost) is unavailable data.
+    unfinished = [_notice(PartType.UNAVAILABLE_DATA, tool) for tool, _ in calls[len(results) :]]
+    step.parts = [*results, *unfinished, *(_notice(PartType.NOT_ALLOWED, tool) for tool in denied)]
+    step.search = not step.parts or any(name == SEARCH_REGULATION for name, _ in picks)
+    logger.info(
+        "Chat tools: offered=%d picked=%d shown=%d search=%s",
+        offered,
+        len(picks),
+        len(step.parts),
+        step.search,
+    )
     return step
 
 

@@ -80,6 +80,8 @@ class Chat:
     # Without either, every turn is answered from the regulation, as before.
     planner: tools.PlannerModel | None = None
     connect_tools: tools.Connect | None = None
+    # One deadline for a turn's whole tool step (ToolSettings.tools_step_timeout_seconds).
+    tool_step_timeout_seconds: float = 10
 
 
 def get_engine(request: Request) -> Engine:
@@ -269,6 +271,7 @@ async def answer_turn(
             connect=chat.connect_tools,
             planner=chat.planner,
             record_usage=_usage_recorder(engine, ctx, chat, UsageFeature.PLANNER),
+            timeout_seconds=chat.tool_step_timeout_seconds,
         )
         for part in step.parts:
             shown.append(part)

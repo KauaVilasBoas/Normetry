@@ -209,13 +209,28 @@ class ToolSettings(BaseSettings):
     # For each request to the core's /mcp (connect, and the answer). A slow or missing core costs
     # the turn its tools, never its answer.
     tools_timeout_seconds: float = Field(default=5, gt=0)
+    # For the whole tool step of a turn: connecting, the catalog, the planner and the calls. The
+    # regulation answer waits for the step, so this is the most the tools can delay it. A normal
+    # step takes one to two seconds (a few local requests and one short model call); 10 leaves
+    # room for one request that runs to its own timeout and still starts the answer well inside
+    # the time a first claim takes (about 18 s at the median). Larger than the request timeout.
+    tools_step_timeout_seconds: float = Field(default=10, gt=0)
     # Picks the tools, in one call. Needs a price in NORMETRY_MODEL_PRICES (AnswerSettings),
     # checked at startup.
     planner_model: str = "claude-haiku-5-5"
     # Thinking counts toward it. The reply is tool names and their few arguments.
     planner_max_tokens: int = Field(default=1024, gt=0)
-    # The planner runs before the regulation answer, so a stuck call would hold every turn.
+    # The planner's own request timeout. The step's deadline above cancels it first when lower.
     planner_timeout_seconds: float = Field(default=15, gt=0)
+
+    @model_validator(mode="after")
+    def _the_step_outlasts_one_request(self) -> Self:
+        if self.tools_step_timeout_seconds <= self.tools_timeout_seconds:
+            raise ValueError(
+                "NORMETRY_TOOLS_STEP_TIMEOUT_SECONDS must be larger than"
+                " NORMETRY_TOOLS_TIMEOUT_SECONDS"
+            )
+        return self
 
     @field_validator("core_url")
     @classmethod

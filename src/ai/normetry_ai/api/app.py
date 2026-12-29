@@ -101,6 +101,7 @@ def create_app(
             tool_settings.core_url,
             timeout_seconds=tool_settings.tools_timeout_seconds,
         ),
+        tool_step_timeout_seconds=tool_settings.tools_step_timeout_seconds,
     )
 
     @asynccontextmanager

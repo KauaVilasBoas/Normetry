@@ -9,6 +9,7 @@ calls a paid API.
 
 import json
 import threading
+import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import replace
@@ -520,6 +521,76 @@ def test_another_tenant_reads_no_tool_part_of_the_same_conversation_and_user(
         assert changed.scalar_one() == 0
 
 
+# --- One deadline for the whole tool step ------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("core", "planner"),
+    [
+        (FakeCore(hang=True, timeout_seconds=60), FakePlanner(LIST)),
+        (FakeCore(timeout_seconds=60), FakePlanner(LIST, hang=True)),
+    ],
+    ids=["core-never-answers", "planner-hangs"],
+)
+def test_tools_that_hang_fall_back_to_the_regulation_answer_at_the_deadline(
+    chat_api: ChatApi, app_ai: Engine, core: FakeCore, planner: FakePlanner
+) -> None:
+    who = caller()
+    started = time.monotonic()
+
+    events, stored, _, _ = turn(
+        chat_api, core=core, who=who, planner=planner, tool_step_timeout_seconds=0.5
+    )
+
+    assert time.monotonic() - started < 5  # the deadline, not the 60 s of one request
+    assert [name for name, _ in events] == ["claim", "done"]
+    assert [part["type"] for part in stored["parts"]] == ["claim"]
+    assert core.calls == []
+    # A planner call cut by the deadline has no usage to record; the answer's is there.
+    assert usage_features(app_ai, who) == [(who.user, "chat")]
+
+
+def test_a_deadline_between_two_calls_keeps_the_first_and_marks_the_rest_unavailable(
+    chat_api: ChatApi, app_ai: Engine
+) -> None:
+    who = caller()
+    core = FakeCore(
+        {"list_establishments": json.dumps(ESTABLISHMENTS), "list_documents": slow},
+        timeout_seconds=60,
+    )
+    picks = (LIST, ("list_documents", {}), LIST, FINDINGS)
+
+    events, stored, planner, core = turn(
+        chat_api, *picks, core=core, who=who, tool_step_timeout_seconds=2
+    )
+
+    assert [name for name, _ in events] == [
+        "data",
+        "unavailable_data",
+        "unavailable_data",
+        "not_allowed",
+        "done",
+    ]
+    assert events[0][1]["result"] == ESTABLISHMENTS
+    assert [event[1]["tool"] for event in events[1:4]] == [
+        "list_documents",  # running when the deadline passed
+        "list_establishments",  # never started
+        "latest_findings",
+    ]
+    assert core.calls == [LIST, ("list_documents", {})]
+    assert [part["type"] for part in stored["parts"]] == [name for name, _ in events[:-1]]
+    # The planner call had completed: its usage row is there, and nothing was retrieved.
+    assert len(planner.calls) == 1
+    assert usage_features(app_ai, who) == [(who.user, "planner")]
+    assert chat_api.retriever.calls == []
+
+
+def test_the_step_deadline_must_be_larger_than_one_request_timeout() -> None:
+    assert ToolSettings(_env_file=None).tools_step_timeout_seconds == 10
+    with pytest.raises(ValidationError, match="NORMETRY_TOOLS_STEP_TIMEOUT_SECONDS"):
+        ToolSettings(tools_timeout_seconds=5, tools_step_timeout_seconds=5, _env_file=None)
+
+
 # --- Where the delegated token may go ----------------------------------------------------------
 
 
@@ -533,6 +604,7 @@ def step_against(connect: tools.Connect) -> tuple[tools.ToolStep, FakePlanner]:
             connect=connect,
             planner=planner,
             record_usage=lambda usage: None,
+            timeout_seconds=10,
         )
 
     return anyio.run(run), planner
