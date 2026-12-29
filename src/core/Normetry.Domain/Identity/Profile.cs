@@ -73,7 +73,8 @@ public sealed class Profile
     /// <summary>
     /// What the system profile for <paramref name="systemKey"/> grants when it is created: Owner
     /// the whole catalog (and a startup step adds what the catalog gains later), Manager every
-    /// permission but <c>profiles.manage</c> and the <c>mcp</c> area, Auditor read and ask.
+    /// permission but <c>profiles.manage</c> and the <c>mcp</c> and <c>audit</c> areas, Auditor read and
+    /// ask.
     /// </summary>
     public static IReadOnlyList<string> DefaultPermissions(string systemKey) =>
         systemKey switch
@@ -84,6 +85,7 @@ public sealed class Profile
                 .. Permissions.All.Where(name =>
                     name != Permissions.Profiles.Manage
                     && Permissions.AreaOf(name) != Permissions.Mcp.Area
+                    && Permissions.AreaOf(name) != Permissions.Audit.Area
                 ),
             ],
             SystemKeys.Auditor =>

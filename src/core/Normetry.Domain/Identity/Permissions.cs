@@ -62,6 +62,17 @@ public static class Permissions
         public const string ListEstablishments = "mcp.list_establishments";
     }
 
+    /// <summary>
+    /// Reading the audit trail (ADR 017). No profile but Owner holds it until an administrator
+    /// grants it.
+    /// </summary>
+    public static class Audit
+    {
+        public const string Area = "audit";
+
+        public const string Read = "audit.read";
+    }
+
     public static readonly IReadOnlyList<string> All =
     [
         Establishments.Read,
@@ -76,6 +87,7 @@ public static class Permissions
         Profiles.Read,
         Profiles.Manage,
         Mcp.ListEstablishments,
+        Audit.Read,
     ];
 
     /// <summary>
