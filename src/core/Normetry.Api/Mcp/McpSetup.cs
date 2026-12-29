@@ -9,6 +9,7 @@ using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 using Normetry.Api.Auth;
+using Normetry.Api.RateLimiting;
 
 namespace Normetry.Api.Mcp;
 
@@ -66,7 +67,9 @@ internal static class McpSetup
     /// and scope.
     /// </summary>
     public static void MapMcpServer(this WebApplication app) =>
-        app.MapMcp(Path).RequireAuthorization(Policies.Mcp);
+        app.MapMcp(Path)
+            .RequireAuthorization(Policies.Mcp)
+            .RequireRateLimiting(RateLimitPolicies.Mcp);
 
     /// <summary>
     /// A <c>tools/call</c> whose name is not a registered tool is refused before the SDK's tool

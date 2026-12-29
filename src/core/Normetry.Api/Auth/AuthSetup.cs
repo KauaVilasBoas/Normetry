@@ -95,7 +95,8 @@ internal static class AuthSetup
             {
                 KeepOnlyAuthorityAndAudiences(options, isDevelopment);
                 // The default scheme never reads a request to /mcp: there the delegated scheme
-                // answers for it, so the rate limiter still gets its tenant and user.
+                // answers for it. The rate limiter runs before authorization, so this is what
+                // gives the endpoint's own limit its tenant and user.
                 options.ForwardDefaultSelector = context =>
                     context.Request.Path.StartsWithSegments(McpSetup.Path)
                         ? DelegatedTokens.Scheme
