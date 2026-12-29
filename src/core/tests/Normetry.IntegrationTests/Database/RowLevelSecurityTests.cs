@@ -8,8 +8,8 @@ namespace Normetry.IntegrationTests.Database;
 /// (tenant_profiles, users), the messaging tables
 /// (outbox_messages, inbox_messages, outbox_tenants), the document tables (documents,
 /// document_versions) and the inspection tables (inspections, findings, action_items,
-/// inspection_counts) and the audit trail (audit_events, which is also append-only), in plain SQL
-/// as app_core (the rls-table skill), plus core_dispatcher's read of the tenant list.
+/// inspection_counts), the audit trail (audit_events, which is also append-only) and the chat's
+/// proposals (pending_actions), in plain SQL as app_core (the rls-table skill), plus core_dispatcher's read of the tenant list.
 /// Every test makes its own tenants, so tests never see each other's rows.
 /// </summary>
 [Collection(DatabaseCollection.Name)]
@@ -1374,6 +1374,174 @@ public sealed class RowLevelSecurityTests
                 """,
                 tenant
             )
+        );
+
+        Assert.Equal("23514", error.SqlState); // check_violation
+    }
+
+    private const string InsertPendingAction = """
+        INSERT INTO core.pending_actions (id, tenant_id, user_sub, establishment_id, conversation_id,
+            action, arguments, status, created_at, expires_at)
+        VALUES ($1, $2, 'user', $3, gen_random_uuid(), 'start_inspection', '{}', 'Pending', now(),
+            now() + interval '10 minutes')
+        """;
+    private const string VisiblePendingActions =
+        "SELECT id FROM core.pending_actions WHERE id = ANY($1)";
+
+    private sealed record Proposals(Guid Tenant, Guid Establishment, Guid Action);
+
+    /// <summary>Two new tenants with one establishment and one pending action each, written by app_core.</summary>
+    private async Task<(Proposals A, Proposals B)> SeedPendingActionsAsync()
+    {
+        var (tenantA, tenantB, establishmentA, establishmentB) = await SeedAsync();
+        var a = new Proposals(tenantA, establishmentA, Guid.CreateVersion7());
+        var b = new Proposals(tenantB, establishmentB, Guid.CreateVersion7());
+        foreach (var proposals in new[] { a, b })
+        {
+            await using var session = await Session.BeginAsync(AppCore, proposals.Tenant);
+            await session.ExecuteAsync(
+                InsertPendingAction,
+                proposals.Action,
+                proposals.Tenant,
+                proposals.Establishment
+            );
+            await session.CommitAsync();
+        }
+        return (a, b);
+    }
+
+    [Fact]
+    public async Task Each_tenant_reads_only_its_own_pending_actions()
+    {
+        var (a, b) = await SeedPendingActionsAsync();
+        Guid[] both = [a.Action, b.Action];
+
+        await using var sessionA = await Session.BeginAsync(AppCore, a.Tenant);
+        await using var sessionB = await Session.BeginAsync(AppCore, b.Tenant);
+
+        Assert.Equal([a.Action], await sessionA.ColumnAsync<Guid>(VisiblePendingActions, both));
+        Assert.Equal([b.Action], await sessionB.ColumnAsync<Guid>(VisiblePendingActions, both));
+    }
+
+    [Theory]
+    [InlineData(
+        "UPDATE core.pending_actions SET status = 'Confirmed', decided_at = now() WHERE tenant_id = $1 RETURNING id"
+    )]
+    [InlineData("SELECT id FROM core.pending_actions WHERE tenant_id = $1 FOR UPDATE")]
+    public async Task A_tenant_cannot_update_or_lock_another_tenants_pending_actions(string sql)
+    {
+        var (a, b) = await SeedPendingActionsAsync();
+
+        await using (var session = await Session.BeginAsync(AppCore, b.Tenant))
+        {
+            Assert.Empty(await session.ColumnAsync<Guid>(sql, a.Tenant));
+            await session.CommitAsync();
+        }
+
+        await using var sessionA = await Session.BeginAsync(AppCore, a.Tenant);
+        Assert.Equal(
+            "Pending",
+            await sessionA.ScalarAsync<string>("SELECT status FROM core.pending_actions")
+        );
+    }
+
+    [Fact]
+    public async Task App_core_cannot_delete_a_pending_action_even_its_own()
+    {
+        var (a, _) = await SeedPendingActionsAsync();
+
+        await using var session = await Session.BeginAsync(AppCore, a.Tenant);
+        await session.AssertDeniedAsync(
+            "DELETE FROM core.pending_actions WHERE tenant_id = $1",
+            a.Tenant
+        );
+    }
+
+    [Fact]
+    public async Task A_tenant_cannot_insert_or_move_a_pending_action_into_another_tenant()
+    {
+        var (a, b) = await SeedPendingActionsAsync();
+
+        await using (var session = await Session.BeginAsync(AppCore, a.Tenant))
+        {
+            await session.AssertDeniedAsync(
+                InsertPendingAction,
+                Guid.CreateVersion7(),
+                b.Tenant,
+                b.Establishment
+            );
+        }
+        await using (var session = await Session.BeginAsync(AppCore, a.Tenant))
+        {
+            await session.AssertDeniedAsync(
+                "UPDATE core.pending_actions SET tenant_id = $1 WHERE tenant_id = $2",
+                b.Tenant,
+                a.Tenant
+            );
+        }
+    }
+
+    /// <summary>Foreign key checks do not go through RLS: the composite key does this.</summary>
+    [Fact]
+    public async Task A_pending_action_cannot_name_another_tenants_establishment()
+    {
+        var (a, b) = await SeedPendingActionsAsync();
+
+        await using var session = await Session.BeginAsync(AppCore, a.Tenant);
+        var error = await Assert.ThrowsAsync<Npgsql.PostgresException>(() =>
+            session.ExecuteAsync(
+                InsertPendingAction,
+                Guid.CreateVersion7(),
+                a.Tenant,
+                b.Establishment
+            )
+        );
+
+        Assert.Equal("23503", error.SqlState); // foreign_key_violation
+    }
+
+    [Fact]
+    public async Task Without_a_tenant_no_pending_action_is_visible_and_writes_fail()
+    {
+        var (a, b) = await SeedPendingActionsAsync();
+
+        await using (var session = await Session.BeginAsync(AppCore))
+        {
+            Assert.Empty(
+                await session.ColumnAsync<Guid>(VisiblePendingActions, new[] { a.Action, b.Action })
+            );
+            Assert.Equal(
+                0,
+                await session.ExecuteAsync("UPDATE core.pending_actions SET tenant_id = tenant_id")
+            );
+        }
+        await using (var session = await Session.BeginAsync(AppCore))
+        {
+            await session.AssertDeniedAsync(
+                InsertPendingAction,
+                Guid.CreateVersion7(),
+                a.Tenant,
+                a.Establishment
+            );
+        }
+    }
+
+    [Theory]
+    // A status or an action the system does not know.
+    [InlineData("status = 'Expired'")]
+    [InlineData("action = 'delete_everything'")]
+    // Decided exactly when it left Pending, and only a confirmed one has a result.
+    [InlineData("status = 'Confirmed'")]
+    [InlineData("decided_at = now()")]
+    [InlineData("result_id = gen_random_uuid()")]
+    [InlineData("status = 'Cancelled', decided_at = now(), result_id = gen_random_uuid()")]
+    public async Task A_pending_action_off_its_rules_is_refused(string change)
+    {
+        var (a, _) = await SeedPendingActionsAsync();
+        await using var session = await Session.BeginAsync(AppCore, a.Tenant);
+
+        var error = await Assert.ThrowsAsync<Npgsql.PostgresException>(() =>
+            session.ExecuteAsync($"UPDATE core.pending_actions SET {change}")
         );
 
         Assert.Equal("23514", error.SqlState); // check_violation

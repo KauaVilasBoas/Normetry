@@ -696,6 +696,84 @@ namespace Normetry.Migrations.Schema
                         });
                 });
 
+            modelBuilder.Entity("Normetry.Domain.PendingActions.PendingAction", b =>
+                {
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<string>("Action")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("character varying(50)")
+                        .HasColumnName("action");
+
+                    b.Property<string>("Arguments")
+                        .IsRequired()
+                        .HasColumnType("jsonb")
+                        .HasColumnName("arguments");
+
+                    b.Property<Guid>("ConversationId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("conversation_id");
+
+                    b.Property<DateTimeOffset>("CreatedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("created_at");
+
+                    b.Property<DateTimeOffset?>("DecidedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("decided_at");
+
+                    b.Property<Guid>("EstablishmentId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("establishment_id");
+
+                    b.Property<DateTimeOffset>("ExpiresAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("expires_at");
+
+                    b.Property<Guid?>("ResultId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("result_id");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("character varying(20)")
+                        .HasColumnName("status");
+
+                    b.Property<string>("UserSub")
+                        .IsRequired()
+                        .HasMaxLength(255)
+                        .HasColumnType("character varying(255)")
+                        .HasColumnName("user_sub");
+
+                    b.HasKey("TenantId", "Id")
+                        .HasName("pk_pending_actions");
+
+                    b.HasIndex("TenantId", "EstablishmentId")
+                        .HasDatabaseName("ix_pending_actions_tenant_id_establishment_id");
+
+                    b.HasIndex("TenantId", "UserSub", "ConversationId", "CreatedAt")
+                        .HasDatabaseName("ix_pending_actions_tenant_id_user_sub_conversation_id_created_");
+
+                    b.ToTable("pending_actions", "core", t =>
+                        {
+                            t.HasCheckConstraint("ck_pending_actions_action", "action IN ('start_inspection')");
+
+                            t.HasCheckConstraint("ck_pending_actions_decided", "(status = 'Pending') = (decided_at IS NULL)");
+
+                            t.HasCheckConstraint("ck_pending_actions_result", "result_id IS NULL OR status = 'Confirmed'");
+
+                            t.HasCheckConstraint("ck_pending_actions_status", "status IN ('Pending', 'Confirmed', 'Cancelled')");
+                        });
+                });
+
             modelBuilder.Entity("Normetry.Domain.Tenancy.Tenant", b =>
                 {
                     b.Property<Guid>("Id")
@@ -951,6 +1029,17 @@ namespace Normetry.Migrations.Schema
                         .OnDelete(DeleteBehavior.Restrict)
                         .IsRequired()
                         .HasConstraintName("fk_inspections_establishments_tenant_id_establishment_id");
+                });
+
+            modelBuilder.Entity("Normetry.Domain.PendingActions.PendingAction", b =>
+                {
+                    b.HasOne("Normetry.Domain.Establishments.Establishment", null)
+                        .WithMany()
+                        .HasForeignKey("TenantId", "EstablishmentId")
+                        .HasPrincipalKey("TenantId", "Id")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_pending_actions_establishments_tenant_id_establishment_id");
                 });
 
             modelBuilder.Entity("Normetry.Domain.Usage.ChatMessageCount", b =>
