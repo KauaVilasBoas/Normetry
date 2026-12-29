@@ -8,8 +8,8 @@ namespace Normetry.IntegrationTests.Database;
 /// (tenant_profiles, users), the messaging tables
 /// (outbox_messages, inbox_messages, outbox_tenants), the document tables (documents,
 /// document_versions) and the inspection tables (inspections, findings, action_items,
-/// inspection_counts), in plain SQL as app_core (the rls-table skill), plus core_dispatcher's
-/// read of the tenant list.
+/// inspection_counts) and the audit trail (audit_events, which is also append-only), in plain SQL
+/// as app_core (the rls-table skill), plus core_dispatcher's read of the tenant list.
 /// Every test makes its own tenants, so tests never see each other's rows.
 /// </summary>
 [Collection(DatabaseCollection.Name)]
@@ -1275,5 +1275,107 @@ public sealed class RowLevelSecurityTests
         );
 
         Assert.Equal(5L, await session.ScalarAsync<long>("SELECT count(*) FROM core.inspections"));
+    }
+
+    private const string InsertAuditEvent = """
+        INSERT INTO core.audit_events (id, tenant_id, occurred_at, actor_sub, action, channel, outcome)
+        VALUES ($1, $2, now(), 'user', 'CreateProfile', 'ui', 'succeeded')
+        """;
+    private const string VisibleAuditEvents = "SELECT id FROM core.audit_events WHERE id = ANY($1)";
+
+    /// <summary>Two new tenants with one audit event each, written by app_core.</summary>
+    private async Task<(Guid TenantA, Guid TenantB, Guid EventA, Guid EventB)> SeedAuditAsync()
+    {
+        var (tenantA, tenantB) = (Guid.NewGuid(), Guid.NewGuid());
+        var (eventA, eventB) = (Guid.CreateVersion7(), Guid.CreateVersion7());
+        foreach (var (tenant, audit) in new[] { (tenantA, eventA), (tenantB, eventB) })
+        {
+            await using var session = await Session.BeginAsync(AppCore, tenant);
+            await session.ExecuteAsync(InsertAuditEvent, audit, tenant);
+            await session.CommitAsync();
+        }
+        return (tenantA, tenantB, eventA, eventB);
+    }
+
+    [Fact]
+    public async Task Each_tenant_reads_only_its_own_audit_events()
+    {
+        var (tenantA, tenantB, eventA, eventB) = await SeedAuditAsync();
+        Guid[] both = [eventA, eventB];
+
+        await using var sessionA = await Session.BeginAsync(AppCore, tenantA);
+        await using var sessionB = await Session.BeginAsync(AppCore, tenantB);
+
+        Assert.Equal([eventA], await sessionA.ColumnAsync<Guid>(VisibleAuditEvents, both));
+        Assert.Equal([eventB], await sessionB.ColumnAsync<Guid>(VisibleAuditEvents, both));
+    }
+
+    [Theory]
+    [InlineData("UPDATE core.audit_events SET outcome = 'succeeded' WHERE tenant_id = $1")]
+    [InlineData("UPDATE core.audit_events SET actor_sub = 'someone else' WHERE tenant_id = $1")]
+    [InlineData("DELETE FROM core.audit_events WHERE tenant_id = $1")]
+    [InlineData("SELECT id FROM core.audit_events WHERE tenant_id = $1 FOR UPDATE")]
+    [InlineData("TRUNCATE core.audit_events")]
+    public async Task App_core_cannot_change_or_remove_an_audit_event_not_even_its_own(string sql)
+    {
+        var (tenantA, _, _, _) = await SeedAuditAsync();
+        object?[] parameters = sql.Contains("$1") ? [tenantA] : [];
+
+        await using var session = await Session.BeginAsync(AppCore, tenantA);
+        await session.AssertDeniedAsync(sql, parameters);
+    }
+
+    [Fact]
+    public async Task A_tenant_cannot_insert_an_audit_event_for_another_tenant()
+    {
+        var (tenantA, tenantB, _, _) = await SeedAuditAsync();
+
+        await using var session = await Session.BeginAsync(AppCore, tenantB);
+        await session.AssertDeniedAsync(InsertAuditEvent, Guid.CreateVersion7(), tenantA);
+    }
+
+    [Fact]
+    public async Task Without_a_tenant_no_audit_event_is_visible_and_inserts_fail()
+    {
+        var (tenantA, _, eventA, eventB) = await SeedAuditAsync();
+
+        await using var session = await Session.BeginAsync(AppCore);
+        Assert.Empty(await session.ColumnAsync<Guid>(VisibleAuditEvents, new[] { eventA, eventB }));
+        await session.AssertDeniedAsync(InsertAuditEvent, Guid.CreateVersion7(), tenantA);
+    }
+
+    [Theory]
+    // A channel the system does not know.
+    [InlineData("'api'", "NULL", "NULL", "NULL", "NULL")]
+    // Chat comes with the conversation and the confirmed proposal, and only chat does.
+    [InlineData("'chat'", "NULL", "NULL", "NULL", "NULL")]
+    [InlineData("'chat'", "gen_random_uuid()", "NULL", "NULL", "NULL")]
+    [InlineData("'ui'", "gen_random_uuid()", "gen_random_uuid()", "NULL", "NULL")]
+    // An id without the kind of what it names.
+    [InlineData("'ui'", "NULL", "NULL", "NULL", "gen_random_uuid()")]
+    public async Task An_audit_event_off_its_rules_is_refused(
+        string channel,
+        string conversation,
+        string pendingAction,
+        string targetKind,
+        string targetId
+    )
+    {
+        var tenant = Guid.NewGuid();
+        await using var session = await Session.BeginAsync(AppCore, tenant);
+
+        var error = await Assert.ThrowsAsync<Npgsql.PostgresException>(() =>
+            session.ExecuteAsync(
+                $"""
+                INSERT INTO core.audit_events (id, tenant_id, occurred_at, actor_sub, action, channel,
+                    outcome, conversation_id, pending_action_id, target_kind, target_id)
+                VALUES (gen_random_uuid(), $1, now(), 'user', 'CreateProfile', {channel},
+                    'succeeded', {conversation}, {pendingAction}, {targetKind}, {targetId})
+                """,
+                tenant
+            )
+        );
+
+        Assert.Equal("23514", error.SqlState); // check_violation
     }
 }

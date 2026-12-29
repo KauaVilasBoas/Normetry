@@ -24,6 +24,74 @@ namespace Normetry.Migrations.Schema
 
             NpgsqlModelBuilderExtensions.UseIdentityByDefaultColumns(modelBuilder);
 
+            modelBuilder.Entity("Normetry.Domain.Auditing.AuditEvent", b =>
+                {
+                    b.Property<Guid>("TenantId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("tenant_id");
+
+                    b.Property<Guid>("Id")
+                        .HasColumnType("uuid")
+                        .HasColumnName("id");
+
+                    b.Property<string>("Action")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("character varying(100)")
+                        .HasColumnName("action");
+
+                    b.Property<string>("ActorSub")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("actor_sub");
+
+                    b.Property<string>("Channel")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("channel");
+
+                    b.Property<Guid?>("ConversationId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("conversation_id");
+
+                    b.Property<DateTimeOffset>("OccurredAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("occurred_at");
+
+                    b.Property<string>("Outcome")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("outcome");
+
+                    b.Property<Guid?>("PendingActionId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("pending_action_id");
+
+                    b.Property<Guid?>("TargetId")
+                        .HasColumnType("uuid")
+                        .HasColumnName("target_id");
+
+                    b.Property<string>("TargetKind")
+                        .HasColumnType("text")
+                        .HasColumnName("target_kind");
+
+                    b.HasKey("TenantId", "Id")
+                        .HasName("pk_audit_events");
+
+                    b.HasIndex("TenantId", "OccurredAt", "Id")
+                        .IsDescending(false, true, true)
+                        .HasDatabaseName("ix_audit_events_tenant_id_occurred_at_id");
+
+                    b.ToTable("audit_events", "core", t =>
+                        {
+                            t.HasCheckConstraint("ck_audit_events_channel", "channel IN ('chat', 'ui')");
+
+                            t.HasCheckConstraint("ck_audit_events_chat", "(channel = 'chat') = (conversation_id IS NOT NULL) AND (channel = 'chat') = (pending_action_id IS NOT NULL)");
+
+                            t.HasCheckConstraint("ck_audit_events_target", "target_id IS NULL OR target_kind IS NOT NULL");
+                        });
+                });
+
             modelBuilder.Entity("Normetry.Domain.Documents.Document", b =>
                 {
                     b.Property<Guid>("TenantId")
