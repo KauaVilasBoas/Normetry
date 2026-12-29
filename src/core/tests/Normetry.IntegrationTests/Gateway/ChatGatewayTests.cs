@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Net;
 using System.Net.Http.Json;
@@ -44,6 +45,9 @@ public sealed class ChatGatewayTests : IAsyncLifetime
     private WebApplicationFactory<Program>? api;
     private int hits;
 
+    /// <summary>Every delegated token the stub AI service was sent, whatever the route.</summary>
+    private readonly ConcurrentQueue<string> delegated = new();
+
     public ChatGatewayTests(DatabaseFixture db)
     {
         db.SkipWithoutDocker();
@@ -62,6 +66,16 @@ public sealed class ChatGatewayTests : IAsyncLifetime
         upstream.Map("/{**path}", (HttpRequest request, HttpResponse response) =>
         {
             Interlocked.Increment(ref hits);
+            foreach (
+                var header in request.Headers.Where(header =>
+                    header
+                        .Key.Replace('_', '-')
+                        .Equals(InternalHeaders.DelegatedToken, StringComparison.OrdinalIgnoreCase)
+                )
+            )
+            {
+                delegated.Enqueue(header.Value.ToString());
+            }
             if (request.Path.Value!.Contains("/fail/"))
             {
                 return Results.StatusCode(StatusCodes.Status500InternalServerError);
@@ -152,6 +166,7 @@ public sealed class ChatGatewayTests : IAsyncLifetime
     [Theory]
     [InlineData("/conversations")]
     [InlineData("/conversations/c1/messages")]
+    [InlineData("/conversations/c0ffee00-3333-4333-8333-333333333333/messages")]
     public async Task Another_tenants_establishment_gets_404_and_never_reaches_the_AI_service(
         string route
     )
@@ -168,7 +183,43 @@ public sealed class ChatGatewayTests : IAsyncLifetime
 
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
         Assert.Equal(0, hits);
+        Assert.Empty(delegated);
         Assert.Equal(DemoLimit, (await QuotaAsync(client)).Remaining);
+    }
+
+    [Theory]
+    [InlineData("GET", "/ai/establishments/{id}/conversations/{conversation}/messages")]
+    [InlineData("DELETE", "/ai/establishments/{id}/conversations/{conversation}/messages")]
+    [InlineData("POST", "/ai/establishments/{id}/conversations/{conversation}/messages/extra")]
+    [InlineData("POST", "/ai/establishments/{id}/conversations/{conversation}")]
+    [InlineData("POST", "/ai/establishments/{id}/conversations/c1/messages")]
+    [InlineData("POST", "/ai/establishments/{id}/conversations/{CONVERSATION}/messages")]
+    [InlineData("POST", "/ai/establishments/{id}/conversations/{conversation}x/messages")]
+    [InlineData("POST", "/ai/conversations/{conversation}/messages")]
+    [InlineData("GET", "/ai/conversations/{conversation}")]
+    public async Task Only_a_message_naming_its_conversation_by_a_canonical_UUID_gets_a_delegated_token(
+        string method,
+        string path
+    )
+    {
+        var tenant = await NewTenantAsync();
+        var establishment = await TestTenants.CreateEstablishmentAsync(db, tenant);
+        using var client = Client(tenant);
+        using var request = new HttpRequestMessage(
+            new HttpMethod(method),
+            path.Replace("{id}", establishment.ToString())
+                .Replace("{conversation}", Conversation)
+                .Replace("{CONVERSATION}", Conversation.ToUpperInvariant())
+        );
+        request.Headers.Add(InternalHeaders.DelegatedToken, "client-sent");
+
+        using var response = await client.SendAsync(request, Ct);
+
+        // Forwarded (the AI service answers for its own paths), with no token, the client's
+        // copy included.
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Equal(1, hits);
+        Assert.Empty(delegated);
     }
 
     [Theory]
@@ -560,6 +611,9 @@ public sealed class ChatGatewayTests : IAsyncLifetime
     private const string User1 = "aaaaaaaa-0000-4000-8000-000000000001";
     private const string User2 = "aaaaaaaa-0000-4000-8000-000000000002";
 
+    /// <summary>A conversation id as the AI service makes them: only such a message gets a token.</summary>
+    private const string Conversation = "c0ffee00-3333-4333-8333-333333333333";
+
     // Every user these tests sign in as is an Owner, so chat.ask is never what is tested here.
     private Task<Guid> NewTenantAsync(Guid? id = null) =>
         TestTenants.CreateAsync(db, id, ApiFactory.UserId, User1, User2);
@@ -578,7 +632,7 @@ public sealed class ChatGatewayTests : IAsyncLifetime
         Guid establishment
     ) =>
         client.PostAsJsonAsync(
-            $"/ai/establishments/{establishment}/conversations/c1/messages",
+            $"/ai/establishments/{establishment}/conversations/{Conversation}/messages",
             new { content = "Which temperature for hot holding?" },
             Ct
         );

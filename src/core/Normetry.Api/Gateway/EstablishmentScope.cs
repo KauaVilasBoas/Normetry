@@ -8,13 +8,14 @@ namespace Normetry.Api.Gateway;
 /// The establishment of a request on <c>/ai/establishments/{id}/...</c>, loaded under RLS before
 /// anything is forwarded. The gateway turns it into <c>X-Normetry-Establishment-Id</c> and
 /// <c>X-Normetry-Jurisdiction</c>. <see cref="ChatConversationId"/> is set only for a chat message
-/// that passed the daily quota: the conversation its path names, for which the gateway mints the
-/// delegated token (<c>X-Normetry-Delegated-Token</c>).
+/// that passed the daily quota and whose path names its conversation as a UUID in the canonical
+/// lower-case form: for that conversation the gateway mints the delegated token
+/// (<c>X-Normetry-Delegated-Token</c>). Any other conversation segment is forwarded without one.
 /// </summary>
 internal sealed record EstablishmentScope(
     Guid EstablishmentId,
     Jurisdiction Jurisdiction,
-    string? ChatConversationId = null
+    Guid? ChatConversationId = null
 )
 {
     public const string RouteId = "ai-establishment";
@@ -73,11 +74,13 @@ internal sealed record EstablishmentScope(
             return;
         }
 
+        // No client text goes into a token: a conversation id that is not a canonical UUID is
+        // forwarded (and counted) without one, and the AI service refuses its path anyway.
         context.Features.Set(
-            chatMessage
+            chatMessage && IsCanonicalId(segments[ConversationIdIndex], out var conversationId)
                 ? establishment with
                 {
-                    ChatConversationId = segments[ConversationIdIndex],
+                    ChatConversationId = conversationId,
                 }
                 : establishment
         );
@@ -118,10 +121,12 @@ internal sealed record EstablishmentScope(
         var rest = context.Request.RouteValues[RouteValue] as string ?? "";
         segments = rest.Split(SegmentSeparator);
         establishmentId = Guid.Empty;
-        return IsPlainPath(rest, segments)
-            && Guid.TryParseExact(segments[0], "D", out establishmentId)
-            && segments[0] == establishmentId.ToString();
+        return IsPlainPath(rest, segments) && IsCanonicalId(segments[0], out establishmentId);
     }
+
+    /// <summary>A UUID in lower-case 8-4-4-4-12 form, the one spelling the core writes itself.</summary>
+    private static bool IsCanonicalId(string segment, out Guid id) =>
+        Guid.TryParseExact(segment, "D", out id) && segment == id.ToString();
 
     // A '%' left in the path may be decoded by the AI service into a slash, routing a path the
     // core did not see, such as a message the quota never counted. An empty segment (//) is
