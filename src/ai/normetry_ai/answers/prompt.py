@@ -48,6 +48,9 @@ summary or closing remark.
 attribute what a document states to that document (for example "Your cold-holding procedure \
 sets ..."). When a document and the regulation differ, say what each says.
 - Leave out any statement you cannot support with such a quote.
+- You do nothing in the product. When the question asks for an action (start an inspection, \
+change or delete something), never say it was started, done, scheduled or proposed, and never \
+say it will be: answer only the part the excerpts answer.
 - Use the excerpts' own terms. When the question names a dish, food or business, state the rule \
 for the category the excerpts name, without saying that the dish or business belongs to it.
 - If the excerpts do not answer the question, return an empty list of claims: do not write a \
