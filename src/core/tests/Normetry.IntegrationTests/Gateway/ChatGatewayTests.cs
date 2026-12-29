@@ -1,6 +1,8 @@
 using System.Globalization;
 using System.Net;
 using System.Net.Http.Json;
+using System.Text;
+using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Hosting.Server;
@@ -10,9 +12,14 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.IdentityModel.JsonWebTokens;
+using ModelContextProtocol.Client;
+using ModelContextProtocol.Protocol;
 using Normetry.Api.Gateway;
 using Normetry.Domain.Establishments;
 using Normetry.IntegrationTests.Database;
+using Normetry.IntegrationTests.Logging;
+using Normetry.IntegrationTests.Mcp;
 using Xunit;
 
 namespace Normetry.IntegrationTests.Gateway;
@@ -31,6 +38,7 @@ public sealed class ChatGatewayTests : IAsyncLifetime
 
     private readonly DatabaseFixture db;
     private readonly TestClock clock = new() { Now = Start };
+    private readonly LogCapture logs = new();
     private readonly Guid unlimitedTenant = Guid.NewGuid();
     private WebApplication? upstream;
     private WebApplicationFactory<Program>? api;
@@ -79,6 +87,7 @@ public sealed class ChatGatewayTests : IAsyncLifetime
         {
             host.UseSetting("Services:ai:http:0", address);
             host.UseSetting($"Chat:TenantPlans:{unlimitedTenant}", "unlimited");
+            host.ConfigureLogging(logs.Attach);
             host.ConfigureTestServices(services => services.AddSingleton<TimeProvider>(clock));
         });
     }
@@ -93,6 +102,7 @@ public sealed class ChatGatewayTests : IAsyncLifetime
         {
             await upstream.DisposeAsync();
         }
+        logs.Dispose();
     }
 
     [Fact]
@@ -108,6 +118,8 @@ public sealed class ChatGatewayTests : IAsyncLifetime
         request.Headers.Add(InternalHeaders.EstablishmentId, Guid.NewGuid().ToString());
         request.Headers.Add("x-normetry-jurisdiction", "US");
         request.Headers.Add("X_Normetry_Jurisdiction", "BR");
+        // Creating a conversation is no message: no delegated token, the client's copy included.
+        request.Headers.Add(InternalHeaders.DelegatedToken, "client-sent");
 
         using var response = await client.SendAsync(request, Ct);
 
@@ -245,6 +257,8 @@ public sealed class ChatGatewayTests : IAsyncLifetime
         using var request = new HttpRequestMessage(new HttpMethod(method), path);
         request.Headers.Add(InternalHeaders.EstablishmentId, Guid.NewGuid().ToString());
         request.Headers.Add(InternalHeaders.Jurisdiction, "US");
+        request.Headers.Add(InternalHeaders.DelegatedToken, "client-sent");
+        request.Headers.Add("X_Normetry_Delegated_Token", "client-sent");
 
         using var response = await client.SendAsync(request, Ct);
 
@@ -257,7 +271,150 @@ public sealed class ChatGatewayTests : IAsyncLifetime
         );
         Assert.False(headers.ContainsKey(InternalHeaders.EstablishmentId));
         Assert.False(headers.ContainsKey(InternalHeaders.Jurisdiction));
+        Assert.DoesNotContain(headers.Keys, name =>
+            name.Replace('_', '-')
+                .Equals(InternalHeaders.DelegatedToken, StringComparison.OrdinalIgnoreCase)
+        );
         Assert.False(response.Headers.Contains("RateLimit-Limit"));
+    }
+
+    [Fact]
+    public async Task A_message_carries_a_delegated_token_for_its_user_establishment_and_conversation()
+    {
+        var tenant = await NewTenantAsync();
+        var establishment = await TestTenants.CreateEstablishmentAsync(db, tenant);
+        var conversation = Guid.NewGuid().ToString();
+        var userToken = ApiFactory.CreateToken(tenant.ToString(), User1);
+        using var client = Api.CreateClient(userToken);
+        using var request = new HttpRequestMessage(
+            HttpMethod.Post,
+            $"/ai/establishments/{establishment}/conversations/{conversation}/messages"
+        );
+        request.Headers.Add(InternalHeaders.DelegatedToken, "client-sent");
+        request.Headers.Add("X_Normetry_Delegated_Token", "client-sent");
+
+        using var response = await client.SendAsync(request, Ct);
+
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        var echo = await response.Content.ReadFromJsonAsync<Echo>(Ct);
+        var headers = new Dictionary<string, string>(
+            echo!.Headers,
+            StringComparer.OrdinalIgnoreCase
+        );
+        // One value, the core's: the client's copies are gone, in either spelling.
+        Assert.Single(headers.Keys, name =>
+            name.Replace('_', '-')
+                .Equals(InternalHeaders.DelegatedToken, StringComparison.OrdinalIgnoreCase)
+        );
+        Assert.Equal("X-Normetry-Delegated-Token", InternalHeaders.DelegatedToken);
+        var token = new JsonWebToken(headers[InternalHeaders.DelegatedToken]);
+        Assert.Equal("HS256", token.Alg);
+        Assert.Equal("normetry-core", token.Issuer);
+        Assert.Equal(["normetry-mcp"], token.Audiences);
+        Assert.Equal("normetry-chat", token.GetClaim("azp").Value);
+        Assert.Equal(User1, token.Subject);
+        Assert.Equal(tenant.ToString(), token.GetClaim("tenant_id").Value);
+        Assert.Equal(establishment.ToString(), token.GetClaim("establishment_id").Value);
+        Assert.Equal(conversation, token.GetClaim("conversation_id").Value);
+        Assert.Equal("mcp:tools", token.GetClaim("scope").Value);
+        Assert.True(Guid.TryParse(token.Id, out _));
+        Assert.Equal(Start.UtcDateTime, token.ValidFrom);
+        Assert.Equal(Start.AddMinutes(5).UtcDateTime, token.ValidTo);
+        Assert.Equal(
+            [
+                "aud",
+                "azp",
+                "conversation_id",
+                "establishment_id",
+                "exp",
+                "iat",
+                "iss",
+                "jti",
+                "nbf",
+                "scope",
+                "sub",
+                "tenant_id",
+            ],
+            token.Claims.Select(claim => claim.Type).Order()
+        );
+        // The user's own token never reaches the AI service, and nothing internal comes back.
+        Assert.False(headers.ContainsKey("Authorization"));
+        Assert.DoesNotContain(echo.Headers.Values, value => value.Contains(userToken));
+        Assert.DoesNotContain(response.Headers, header =>
+            header.Key.StartsWith(InternalHeaders.Prefix, StringComparison.OrdinalIgnoreCase)
+        );
+    }
+
+    [Fact]
+    public async Task The_delegated_token_of_a_message_calls_the_MCP_tools_as_that_user_for_five_minutes()
+    {
+        var tenant = await NewTenantAsync();
+        var establishment = await TestTenants.CreateEstablishmentAsync(db, tenant);
+        using var client = Client(tenant, User1);
+        using var message = await SendMessageAsync(client, establishment);
+        var echo = await message.Content.ReadFromJsonAsync<Echo>(Ct);
+        var token = new Dictionary<string, string>(echo!.Headers, StringComparer.OrdinalIgnoreCase)[
+            InternalHeaders.DelegatedToken
+        ];
+
+        string[] establishments;
+        await using (var mcp = await McpServerTests.ConnectAsync(Api, token))
+        {
+            var result = await mcp.CallToolAsync("list_establishments", cancellationToken: Ct);
+            establishments =
+            [
+                .. JsonDocument
+                    .Parse(
+                        string.Concat(
+                            result.Content.OfType<TextContentBlock>().Select(block => block.Text)
+                        )
+                    )
+                    .RootElement.EnumerateArray()
+                    .Select(item => item.GetProperty("id").GetString()!),
+            ];
+        }
+        using var elsewhere = Api.CreateClient(token);
+        using var quota = await elsewhere.GetAsync("/chat/quota", Ct);
+        clock.Now = Start.AddMinutes(5);
+        using var expired = await elsewhere.PostAsync(
+            McpServerTests.Path,
+            new StringContent("{}", Encoding.UTF8, "application/json"),
+            Ct
+        );
+
+        Assert.Equal([establishment.ToString()], establishments);
+        Assert.Equal(HttpStatusCode.Unauthorized, quota.StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, expired.StatusCode);
+        // The token is in no log line and no trace tag, minted, forwarded, accepted or refused.
+        var signature = token[(token.LastIndexOf('.') + 1)..];
+        Assert.DoesNotContain(logs.Lines, line => line.Contains(signature));
+        Assert.DoesNotContain(logs.Tags, tag => tag.Contains(signature));
+        Assert.Contains(logs.Lines, line => line.Contains("MCP tool call list_establishments"));
+    }
+
+    [Fact]
+    public async Task Each_message_gets_its_own_token_and_one_the_quota_refuses_gets_none()
+    {
+        var tenant = await NewTenantAsync();
+        var establishment = await TestTenants.CreateEstablishmentAsync(db, tenant);
+        using var client = Client(tenant);
+
+        var tokens = new List<string>();
+        for (var sent = 0; sent < DemoLimit; sent++)
+        {
+            using var accepted = await SendMessageAsync(client, establishment);
+            var echo = await accepted.Content.ReadFromJsonAsync<Echo>(Ct);
+            tokens.Add(
+                new Dictionary<string, string>(echo!.Headers, StringComparer.OrdinalIgnoreCase)[
+                    InternalHeaders.DelegatedToken
+                ]
+            );
+        }
+        using var refused = await SendMessageAsync(client, establishment);
+
+        Assert.Equal(DemoLimit, tokens.Distinct().Count());
+        Assert.Equal(HttpStatusCode.TooManyRequests, refused.StatusCode);
+        Assert.Equal(DemoLimit, hits);
     }
 
     [Fact]

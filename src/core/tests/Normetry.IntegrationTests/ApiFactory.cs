@@ -72,6 +72,10 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
     public string FeedbackDirectory { get; } =
         Path.Combine(Path.GetTempPath(), $"normetry-feedback-{Guid.NewGuid():N}");
 
+    /// <summary>What signs the identity provider's tokens in this run.</summary>
+    public static SigningCredentials SigningCredentials =>
+        new(SigningKey, SecurityAlgorithms.RsaSha256);
+
     public static SecurityKey NewSigningKey() =>
         new RsaSecurityKey(RSA.Create(2048)) { KeyId = "test-key" };
 
@@ -178,7 +182,7 @@ public sealed class ApiFactory : WebApplicationFactory<Program>
             IssuedAt = now,
             NotBefore = now,
             Expires = now.AddMinutes(5),
-            SigningCredentials = new SigningCredentials(SigningKey, SecurityAlgorithms.RsaSha256),
+            SigningCredentials = SigningCredentials,
             Claims = new Dictionary<string, object>
             {
                 ["sub"] = UserId,

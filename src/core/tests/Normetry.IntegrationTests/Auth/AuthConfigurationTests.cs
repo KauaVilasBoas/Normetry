@@ -89,9 +89,11 @@ public sealed class AuthConfigurationTests(ApiFactory factory) : IClassFixture<A
     public void Every_endpoint_requires_a_tenant_policy_or_is_an_allowed_anonymous_endpoint()
     {
         string[] anonymousRoutes = ["/health", "/alive"];
-        // Each permission policy includes Tenant (PermissionPolicyProvider).
+        // Each permission policy includes Tenant (PermissionPolicyProvider), and so does Mcp
+        // (McpConfigurationTests compares their requirements).
         static bool IncludesTenant(string? policy) =>
             policy == Policies.Tenant
+            || policy == Policies.Mcp
             || policy?.StartsWith(HasPermissionAttribute.PolicyPrefix, StringComparison.Ordinal)
                 == true;
         var endpoints = factory

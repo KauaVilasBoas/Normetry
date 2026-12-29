@@ -93,6 +93,8 @@ public sealed class AiGatewayTests : IAsyncLifetime
         request.Headers.Add("X-Normetry-User-Id", "someone-else");
         request.Headers.Add("X-Normetry-Establishment-Id", Guid.NewGuid().ToString());
         request.Headers.Add("X_Normetry_Tenant_Id", ApiFactory.TenantB);
+        // Not a chat message: the gateway mints no delegated token and drops the client's.
+        request.Headers.Add(InternalHeaders.DelegatedToken, "client-sent");
         request.Headers.Add("Cookie", "session=abc");
 
         using var response = await client.SendAsync(request, Ct);
