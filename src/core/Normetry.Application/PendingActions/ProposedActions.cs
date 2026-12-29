@@ -7,13 +7,15 @@ using Normetry.Domain.PendingActions;
 namespace Normetry.Application.PendingActions;
 
 /// <summary>
-/// What each <see cref="PendingActionKinds"/> code means: the permission the action itself needs
-/// (what the screen's button needs), the command a confirmation runs (the button's), and the
+/// What each <see cref="PendingActionKinds"/> code means: the permission of the tool that
+/// proposes it, the permission the action itself needs (what the screen's button needs), the
+/// command a confirmation runs (the button's), and the
 /// card's text. A new chat action adds its case here.
 /// </summary>
 public static class ProposedActions
 {
     public sealed record Kind(
+        string ToolPermission,
         string Permission,
         string Title,
         string ResultKind,
@@ -22,6 +24,7 @@ public static class ProposedActions
     );
 
     private static readonly Kind StartInspection = new(
+        Permissions.Mcp.StartInspection,
         Permissions.Inspections.Run,
         "Start a simulated inspection",
         AuditTargetKinds.Inspection,
