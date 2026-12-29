@@ -59,7 +59,7 @@ Any other `/ai/*` path is forwarded the same way, without establishment headers.
 
 ## Delegated token
 
-The delegated token lets the AI service read the organization's records as the user who sent the message, and do nothing else (ADR 018).
+The delegated token lets the AI service read the organization's records as the user who sent the message and propose actions to that user, and do nothing else (ADR 018).
 
 - A JWT signed by the core with HS256. The key is 32 random bytes the core generates when it starts and keeps in memory, so only the core instance that minted a token accepts it, and a restart drops the tokens in flight.
 - Claims: `iss` = `normetry-core`, `aud` = `normetry-mcp`, `azp` = `normetry-chat`, `sub` (the user), `tenant_id`, `establishment_id` (the one the core loaded under RLS from the path), `conversation_id` (the path's segment, a lower-case UUID), `scope` = `mcp:tools`, `jti`, `iat`, `nbf` and `exp` = five minutes after it was minted.
@@ -74,3 +74,23 @@ The delegated token lets the AI service read the organization's records as the u
 - A tool takes the establishment from the token, never from an argument.
 - `/mcp` has its own rate limit in the core, per tenant and user and apart from the limit on the user's other requests: the chat's requests per minute times `RateLimiting:McpRequestsPerChatMessage` (8: the AI service makes at most seven, which are `server/discover`, `tools/list`, `describe_capabilities` and four tool calls, and one is spare), 160 a minute by default. Past it the answer is 429 with `Retry-After`, and the turn goes on without tools. An AI service that makes more requests per message needs that setting raised in the same pull request.
 - Tool results are data of the tenant's records. They are shown to the user as structured data and never go into a model prompt (`chat-api.md`).
+- A tool with `readOnly: false` changes nothing but a proposal. `start_inspection` (no arguments; it needs `mcp.start_inspection` and `inspections.run`) stores a pending action for the token's user, establishment and conversation and returns it:
+
+  ```json
+  {
+    "id": "uuid",
+    "action": "start_inspection",
+    "title": "Start a simulated inspection",
+    "details": [
+      { "label": "Establishment", "value": "Bistro São Paulo" },
+      { "label": "Regulation", "value": "Anvisa RDC 216/2004" }
+    ],
+    "status": "Pending",
+    "expiresAt": "2026-12-29T12:10:00+00:00",
+    "decidedAt": null,
+    "result": null
+  }
+  ```
+
+  `title` and `details` are written by the core from the stored action and current rows. The AI service passes the object on as it is and writes no text of its own about the action. A user with five pending actions gets the tool error `pending_action.too_many: ...`.
+- The AI service cannot confirm or cancel a pending action. The web app does, with the user's own token: `POST /pending-actions/{id}/confirm`, `POST /pending-actions/{id}/cancel` and `GET /pending-actions?conversationId={uuid}` on the core, where the delegated token is a 401. The answers have the shape above, with `status` `Pending`, `Confirmed`, `Cancelled` or `Expired` and, once confirmed, `result` = `{ "kind": "inspection", "id": "uuid", "establishmentId": "uuid" }`.
