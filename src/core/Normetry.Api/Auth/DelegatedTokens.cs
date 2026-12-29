@@ -46,7 +46,7 @@ internal sealed class DelegatedTokens(TimeProvider time)
     /// A token for one chat message. Every value comes from the caller's validated token and from
     /// the establishment the gateway loaded under RLS, never from a body or a client header.
     /// </summary>
-    public string Mint(string subject, Guid tenantId, Guid establishmentId, string conversationId)
+    public string Mint(string subject, Guid tenantId, Guid establishmentId, Guid conversationId)
     {
         var now = time.GetUtcNow().UtcDateTime;
         return Handler.CreateToken(
@@ -64,7 +64,7 @@ internal sealed class DelegatedTokens(TimeProvider time)
                     [JwtClaimNames.AuthorizedParty] = Client,
                     [JwtClaimNames.TenantId] = tenantId.ToString(),
                     [JwtClaimNames.EstablishmentId] = establishmentId.ToString(),
-                    [JwtClaimNames.ConversationId] = conversationId,
+                    [JwtClaimNames.ConversationId] = conversationId.ToString(),
                     [JwtClaimNames.Scope] = ToolsScope,
                     [JwtClaimNames.TokenId] = Guid.NewGuid().ToString(),
                 },
