@@ -8,7 +8,10 @@ export const permissions = {
   chat: { ask: "chat.ask" },
   inspections: { read: "inspections.read", run: "inspections.run", review: "inspections.review" },
   profiles: { read: "profiles.read", manage: "profiles.manage" },
-  mcp: { listEstablishments: "mcp.list_establishments" },
+  mcp: {
+    listEstablishments: "mcp.list_establishments",
+    startInspection: "mcp.start_inspection",
+  },
   audit: { read: "audit.read" },
 } as const;
 

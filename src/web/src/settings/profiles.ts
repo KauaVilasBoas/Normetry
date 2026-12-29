@@ -56,6 +56,7 @@ export const agentArea = areaOf(permissions.mcp.listEstablishments);
 // The data permissions a tool reads with: granting the tool does not grant them.
 const toolRequirements: Record<string, string[] | undefined> = {
   [permissions.mcp.listEstablishments]: [permissions.establishments.read],
+  [permissions.mcp.startInspection]: [permissions.inspections.run],
 };
 
 /** What a granted tool still needs; nothing for a tool that is not granted or not known. */
