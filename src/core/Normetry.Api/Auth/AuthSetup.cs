@@ -125,6 +125,9 @@ internal static class AuthSetup
         options.TokenValidationParameters = new TokenValidationParameters
         {
             ValidAudiences = options.TokenValidationParameters.ValidAudiences,
+            // What the identity provider signs with (Keycloak's default). A symmetric algorithm
+            // is refused by rule, not only because the metadata holds no symmetric key.
+            ValidAlgorithms = [SecurityAlgorithms.RsaSha256],
             ValidateIssuer = true,
             ValidateAudience = true,
             ValidateLifetime = true,
