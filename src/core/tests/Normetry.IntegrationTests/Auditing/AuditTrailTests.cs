@@ -651,18 +651,16 @@ public sealed class AuditTrailTests
         Assert.Equal(("ui", null, null), (row.Channel, row.ConversationId, row.PendingActionId));
     }
 
-    /// <summary>What #277's confirmation will do before it dispatches the proposed command.</summary>
+    /// <summary>What each step of a chat proposal does before its audit row is written.</summary>
     [Fact]
-    public async Task A_chat_confirmation_makes_the_rows_chat_with_the_conversation_and_proposal()
+    public async Task A_chat_origin_makes_the_rows_chat_with_the_conversation_and_proposal()
     {
         var target = await TestTenants.NewTargetAsync(db, indexed: false);
         var (conversation, pendingAction) = (Guid.NewGuid(), Guid.NewGuid());
         await using var scope = Scope(target.Tenant, target.Owner);
         var dispatcher = scope.Services.GetRequiredService<IDispatcher>();
 
-        scope
-            .Services.GetRequiredService<AuditOrigin>()
-            .ConfirmedInChat(conversation, pendingAction);
+        scope.Services.GetRequiredService<AuditOrigin>().InChat(conversation, pendingAction);
         var created = await dispatcher.SendAsync(
             new CreateEstablishmentCommand(
                 "Kitchen",
@@ -725,7 +723,7 @@ public sealed class AuditTrailTests
         }
 
         var rows = await AuditRows.OfAsync(db, target.Tenant);
-        Assert.Equal(14, commands.Length); // a new audited command is covered without a change here
+        Assert.Equal(16, commands.Length); // a new audited command is covered without a change here
         Assert.Equal(
             commands.SelectMany(type =>
                 new[] { (ActionOf(type), "succeeded"), (ActionOf(type), "test.refused") }

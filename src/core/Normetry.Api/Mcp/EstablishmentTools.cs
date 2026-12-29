@@ -14,7 +14,7 @@ namespace Normetry.Api.Mcp;
 
 /// <summary>
 /// Every tool carries three attributes, and all must pass: its own <c>mcp.*</c> permission, the
-/// permission of the data it reads and the <c>mcp:tools</c> scope. A caller who fails one does
+/// permission of the data it reads (or of the action it proposes) and the <c>mcp:tools</c> scope. A caller who fails one does
 /// not see the tool, and a direct call is refused before the method runs.
 /// </summary>
 [McpServerToolType]
@@ -38,13 +38,18 @@ internal sealed class EstablishmentTools(IDispatcher dispatcher)
     public async Task<IReadOnlyList<EstablishmentResponse>> ListEstablishments(
         CancellationToken cancellationToken
     ) =>
-        ValueOrError(await dispatcher.QueryAsync(new ListEstablishmentsQuery(), cancellationToken));
+        (
+            await dispatcher.QueryAsync(new ListEstablishmentsQuery(), cancellationToken)
+        ).ValueOrError();
+}
 
+internal static class ToolResults
+{
     /// <summary>
     /// A failed result becomes a tool error carrying its code, and its message unless the failure
     /// is unexpected, like the HTTP API's problem responses.
     /// </summary>
-    private static T ValueOrError<T>(Result<T> result) =>
+    public static T ValueOrError<T>(this Result<T> result) =>
         result.IsSuccess ? result.Value
         : result.Error.Type == ErrorType.Unexpected ? throw new McpException(result.Error.Code)
         : throw new McpException($"{result.Error.Code}: {result.Error.Message}");

@@ -5,6 +5,7 @@ using Normetry.Api.Documents;
 using Normetry.Api.Gateway;
 using Normetry.Api.Inspections;
 using Normetry.Api.Mcp;
+using Normetry.Api.PendingActions;
 using Normetry.Api.RateLimiting;
 using Normetry.Application.Usage;
 using Normetry.BuildingBlocks.Cqrs;
@@ -22,6 +23,7 @@ builder.AddMcp();
 var chatPlans = builder.BindValidated<ChatOptions>(ChatOptions.Section, chat => chat.Validate());
 builder.AddDocuments();
 builder.AddInspections(chatPlans);
+builder.AddPendingActions();
 builder.AddRateLimiting();
 builder.Services.AddProblemDetails();
 builder

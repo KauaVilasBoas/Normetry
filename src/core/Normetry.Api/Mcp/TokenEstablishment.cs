@@ -16,3 +16,18 @@ internal sealed class TokenEstablishment(IHttpContextAccessor accessor)
                 "The request has no establishment: only a delegated token carries one."
             );
 }
+
+/// <summary>
+/// The chat conversation a write tool proposes its action in, from the delegated token like
+/// <see cref="TokenEstablishment"/>. The core does not own conversations: the id says where the
+/// confirmation card belongs and goes to the audit trail, and authorizes nothing.
+/// </summary>
+internal sealed class TokenConversation(IHttpContextAccessor accessor)
+{
+    public Guid Id =>
+        accessor.HttpContext?.User.TryGetConversationId(out var id) == true
+            ? id
+            : throw new InvalidOperationException(
+                "The request has no conversation: only a delegated token carries one."
+            );
+}
