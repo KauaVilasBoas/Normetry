@@ -30,7 +30,11 @@ namespace Normetry.Migrations.Schema
                         type: "timestamp with time zone",
                         nullable: false
                     ),
-                    actor_sub = table.Column<string>(type: "text", nullable: false),
+                    actor_sub = table.Column<string>(
+                        type: "character varying(255)",
+                        maxLength: 255,
+                        nullable: false
+                    ),
                     action = table.Column<string>(
                         type: "character varying(100)",
                         maxLength: 100,
