@@ -10,6 +10,7 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
 using Normetry.IntegrationTests.Database;
 using Normetry.IntegrationTests.Documents;
+using Normetry.IntegrationTests.Mcp;
 using Xunit;
 using static Normetry.IntegrationTests.Inspections.InspectionEndpointTests;
 
@@ -60,6 +61,29 @@ public sealed class RateLimitingTests
         );
         Assert.Equal(HttpStatusCode.OK, otherUser.StatusCode);
         Assert.Equal(HttpStatusCode.OK, otherTenant.StatusCode);
+    }
+
+    [Fact]
+    public async Task MCP_requests_count_for_the_user_of_the_delegated_token()
+    {
+        // /mcp is authenticated by its own scheme, and still limited by tenant and user.
+        await using var api = Api(("RateLimiting:GlobalPerMinute", "2"));
+        var tenant = await NewTenantAsync();
+        using var chat = api.CreateClient(McpServerTests.DelegatedToken(api, tenant, User1));
+        using var otherUser = api.CreateClient(McpServerTests.DelegatedToken(api, tenant, User2));
+        static Task<HttpResponseMessage> PostAsync(HttpClient client) =>
+            client.PostAsJsonAsync(McpServerTests.Path, new { }, Ct);
+
+        for (var sent = 0; sent < 2; sent++)
+        {
+            using var served = await PostAsync(chat);
+            Assert.NotEqual(HttpStatusCode.TooManyRequests, served.StatusCode);
+        }
+        using var refused = await PostAsync(chat);
+        using var other = await PostAsync(otherUser);
+
+        await AssertProblemAsync(refused, HttpStatusCode.TooManyRequests, "rate_limited");
+        Assert.NotEqual(HttpStatusCode.TooManyRequests, other.StatusCode);
     }
 
     [Fact]

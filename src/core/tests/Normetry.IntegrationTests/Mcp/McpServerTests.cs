@@ -10,11 +10,14 @@ using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.AspNetCore.TestHost;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Options;
+using Microsoft.IdentityModel.JsonWebTokens;
+using Microsoft.IdentityModel.Tokens;
 using ModelContextProtocol;
 using ModelContextProtocol.Client;
 using ModelContextProtocol.Protocol;
 using ModelContextProtocol.Server;
 using Normetry.Api.Auth;
+using Normetry.Api.Mcp;
 using Normetry.Domain.Establishments;
 using Normetry.Domain.Identity;
 using Normetry.IntegrationTests.Database;
@@ -27,7 +30,8 @@ namespace Normetry.IntegrationTests.Mcp;
 /// The MCP server at <c>/mcp</c>, through the SDK client against the API in memory and the test
 /// database as app_core. A tool is listed and callable only with its <c>mcp.*</c> permission,
 /// the permission of the data it reads and the <c>mcp:tools</c> scope; everything it returns is
-/// the token's tenant's. Each test makes its own tenants and users.
+/// the token's tenant's. The tokens are delegated ones (ADR 018), signed with the key of the API
+/// under test. Each test makes its own tenants and users.
 /// </summary>
 [Collection(DatabaseCollection.Name)]
 public sealed class McpServerTests : IAsyncDisposable
@@ -35,6 +39,7 @@ public sealed class McpServerTests : IAsyncDisposable
     public const string Path = "/mcp";
     public const string Scope = "mcp:tools";
     private const string ListEstablishments = "list_establishments";
+    private const string Describe = "describe_capabilities";
     private const string Marker = "Zephyrine Quolmsby";
 
     private readonly DatabaseFixture db;
@@ -172,7 +177,7 @@ public sealed class McpServerTests : IAsyncDisposable
         );
         Assert.Contains(ListEstablishments, ran);
         Assert.Single(AuditLines(ListEstablishments, "Allowed", target.Tenant, sub));
-        Assert.Contains("list_establishments", client.ServerInstructions);
+        Assert.Contains(Describe, client.ServerInstructions);
     }
 
     [Fact]
@@ -188,8 +193,9 @@ public sealed class McpServerTests : IAsyncDisposable
         var ownerSees = (await owner.ListToolsAsync(cancellationToken: Ct)).Select(t => t.Name);
         var nobodySees = (await nobody.ListToolsAsync(cancellationToken: Ct)).Select(t => t.Name);
 
-        Assert.Equal(AllTools().Order(), ownerSees.Except(nobodySees).Order());
-        Assert.Empty(nobodySees);
+        Assert.Equal(AllTools().Except([Describe]).Order(), ownerSees.Except(nobodySees).Order());
+        // The catalog tool needs the scope only, and carries none of the tenant's data.
+        Assert.Equal([Describe], nobodySees);
     }
 
     [Fact]
@@ -217,7 +223,9 @@ public sealed class McpServerTests : IAsyncDisposable
 
         Assert.Equal([inA], await EstablishmentIdsAsync(sharedInA));
         Assert.Equal([inB], await EstablishmentIdsAsync(ownerInB));
-        Assert.Empty(await sharedInB.ListToolsAsync(cancellationToken: Ct));
+        Assert.Equal([Describe], await ToolNamesAsync(sharedInB));
+        Assert.True(await IsAllowedAsync(sharedInA, ListEstablishments));
+        Assert.False(await IsAllowedAsync(sharedInB, ListEstablishments));
         await Assert.ThrowsAnyAsync<McpException>(() =>
             sharedInB.CallToolAsync(ListEstablishments, cancellationToken: Ct).AsTask()
         );
@@ -246,7 +254,8 @@ public sealed class McpServerTests : IAsyncDisposable
             Permissions.Establishments.Read
         );
 
-        Assert.Empty(await client.ListToolsAsync(cancellationToken: Ct));
+        Assert.Equal([Describe], await ToolNamesAsync(client));
+        Assert.False(await IsAllowedAsync(client, ListEstablishments));
         await Assert.ThrowsAnyAsync<McpException>(() =>
             client.CallToolAsync(ListEstablishments, cancellationToken: Ct).AsTask()
         );
@@ -353,22 +362,109 @@ public sealed class McpServerTests : IAsyncDisposable
     }
 
     [Fact]
-    public async Task Until_the_MCP_scheme_of_222_a_web_token_that_carried_the_scope_would_use_the_tools()
+    public async Task The_catalog_tool_names_every_tool_and_says_which_the_caller_may_use()
     {
-        // Nothing in the API refuses normetry-web here: the realm never gives it the scope
-        // (McpConfigurationTests reads the realm file). #222 adds the server's own check.
+        // The seeded Manager holds establishments.read and no mcp.* permission.
         var target = await TestTenants.NewTargetAsync(db, indexed: false);
-        await using var web = await ConnectAsync(
+        var dataOnly = Guid.NewGuid().ToString();
+        await TestTenants.GrantAsync(db, target.Tenant, dataOnly, Permissions.Establishments.Read);
+        (string Token, string[] Allowed)[] callers =
+        [
+            (Token(target.Tenant, target.Owner), [.. AllTools().Except([Describe])]),
+            (Token(Guid.Parse(ApiFactory.TenantA), ApiFactory.BistroManager), []),
+            (Token(target.Tenant, dataOnly), []),
+            (Token(target.Tenant, Guid.NewGuid().ToString()), []),
+        ];
+        var registered = api
+            .Services.GetRequiredService<IOptions<McpServerOptions>>()
+            .Value.ToolCollection!.Where(tool => tool.ProtocolTool.Name != Describe)
+            .OrderBy(tool => tool.ProtocolTool.Name, StringComparer.Ordinal)
+            .ToArray();
+
+        foreach (var caller in callers)
+        {
+            await using var client = await ConnectAsync(api, caller.Token);
+
+            var capabilities = (await CapabilitiesAsync(client)).EnumerateArray().ToArray();
+
+            // Every registered tool but itself, with what tools/list would say of it and nothing
+            // else: no field could carry the tenant's data.
+            Assert.Equal(
+                registered.Select(tool =>
+                    (
+                        (string?)tool.ProtocolTool.Name,
+                        tool.ProtocolTool.Title,
+                        tool.ProtocolTool.Description,
+                        tool.ProtocolTool.Annotations?.ReadOnlyHint == true,
+                        caller.Allowed.Contains(tool.ProtocolTool.Name)
+                    )
+                ),
+                capabilities.Select(item =>
+                    (
+                        TextOf(item, "name"),
+                        TextOf(item, "title"),
+                        TextOf(item, "description"),
+                        item.GetProperty("readOnly").GetBoolean(),
+                        item.GetProperty("allowed").GetBoolean()
+                    )
+                )
+            );
+            Assert.All(capabilities, item =>
+                Assert.Subset(
+                    new HashSet<string> { "name", "title", "description", "readOnly", "allowed" },
+                    item.EnumerateObject().Select(property => property.Name).ToHashSet()
+                )
+            );
+            // The same answer as the SDK's own filter gives in tools/list.
+            Assert.Equal(
+                (await ToolNamesAsync(client)).Except([Describe]).Order(),
+                capabilities
+                    .Where(item => item.GetProperty("allowed").GetBoolean())
+                    .Select(item => item.GetProperty("name").GetString()!)
+                    .Order()
+            );
+        }
+        var list = registered.Single(tool => tool.ProtocolTool.Name == ListEstablishments);
+        Assert.Equal("List establishments", list.ProtocolTool.Title);
+        Assert.True(list.ProtocolTool.Annotations!.ReadOnlyHint);
+    }
+
+    [Fact]
+    public async Task The_catalog_tool_needs_the_scope_and_is_audited_like_any_call()
+    {
+        var target = await TestTenants.NewTargetAsync(db, indexed: false);
+        await using var owner = await ConnectAsync(api, Token(target.Tenant, target.Owner));
+        await using var withoutScope = await ConnectAsync(
             api,
-            Token(target.Tenant, target.Owner, client: "normetry-web")
-        );
-        await using var webAsIssued = await ConnectAsync(
-            api,
-            Token(target.Tenant, target.Owner, scope: false, client: "normetry-web")
+            Token(target.Tenant, target.Owner, scope: false)
         );
 
-        Assert.Equal([target.Establishment], await EstablishmentIdsAsync(web));
-        Assert.Empty(await webAsIssued.ListToolsAsync(cancellationToken: Ct));
+        await CapabilitiesAsync(owner);
+
+        Assert.Empty(await ToolNamesAsync(withoutScope));
+        await Assert.ThrowsAnyAsync<McpException>(() =>
+            withoutScope.CallToolAsync(Describe, cancellationToken: Ct).AsTask()
+        );
+        Assert.Single(AuditLines(Describe, "Allowed", target.Tenant, target.Owner));
+        Assert.Single(AuditLines(Describe, "Denied", target.Tenant, target.Owner));
+    }
+
+    [Fact]
+    public async Task A_tool_reads_the_establishment_from_the_token_never_from_an_argument()
+    {
+        var target = await TestTenants.NewTargetAsync(db, indexed: false);
+        await using var client = await ConnectAsync(
+            api,
+            DelegatedToken(api, target.Tenant, target.Owner, establishment: target.Establishment)
+        );
+
+        var result = await client.CallToolAsync(
+            ProbeTools.Establishment,
+            new Dictionary<string, object?> { ["ignored"] = Guid.NewGuid().ToString() },
+            cancellationToken: Ct
+        );
+
+        Assert.Equal($"\"{target.Establishment}\"", Text(result));
     }
 
     private async Task<HttpResponseMessage> PostAsync(string token, string json)
@@ -401,8 +497,8 @@ public sealed class McpServerTests : IAsyncDisposable
         Assert.Contains(await owner.ListToolsAsync(cancellationToken: Ct), tool =>
             tool.Name == ListEstablishments
         );
-        Assert.Empty(await manager.ListToolsAsync(cancellationToken: Ct));
-        Assert.Empty(await auditor.ListToolsAsync(cancellationToken: Ct));
+        Assert.Equal([Describe], await ToolNamesAsync(manager));
+        Assert.Equal([Describe], await ToolNamesAsync(auditor));
     }
 
     [Fact]
@@ -422,11 +518,10 @@ public sealed class McpServerTests : IAsyncDisposable
         }
         var withoutScope = Guid.NewGuid().ToString();
         await TestTenants.GrantAsync(db, target.Tenant, withoutScope, [.. Permissions.All]);
-        await using var owner = await ConnectAsync(api, Token(target.Tenant, target.Owner));
-        await using var denied = await ConnectAsync(
-            api,
-            Token(target.Tenant, withoutScope, scope: false)
-        );
+        var ownerToken = Token(target.Tenant, target.Owner);
+        var deniedToken = Token(target.Tenant, withoutScope, scope: false);
+        await using var owner = await ConnectAsync(api, ownerToken);
+        await using var denied = await ConnectAsync(api, deniedToken);
         var arguments = new Dictionary<string, object?> { ["text"] = $"asked by {Marker}" };
 
         var real = await owner.CallToolAsync(ListEstablishments, cancellationToken: Ct);
@@ -446,8 +541,15 @@ public sealed class McpServerTests : IAsyncDisposable
         Assert.Single(AuditLines(ProbeTools.Echo, "Denied", target.Tenant, withoutScope));
         Assert.Equal(4, logs.Lines.Count(line => line.Contains("MCP tool call")));
         Assert.Contains(AuditLines(ProbeTools.Echo, "Denied", target.Tenant, withoutScope), line =>
-            line.Contains("client normetry-dev")
+            line.Contains("client normetry-chat")
         );
+        // The delegated tokens themselves are in no line and no tag either.
+        foreach (var token in new[] { ownerToken, deniedToken })
+        {
+            var signature = token[(token.LastIndexOf('.') + 1)..];
+            Assert.DoesNotContain(logs.Lines, line => line.Contains(signature));
+            Assert.DoesNotContain(logs.Tags, tag => tag.Contains(signature));
+        }
         // "Quolmsby" alone also catches an encoded space.
         Assert.DoesNotContain(logs.Lines, line =>
             line.Contains("Quolmsby", StringComparison.OrdinalIgnoreCase)
@@ -484,20 +586,55 @@ public sealed class McpServerTests : IAsyncDisposable
         );
     }
 
-    /// <summary>A token for <c>/mcp</c>: Keycloak's <c>scope</c> claim, with or without <c>mcp:tools</c>.</summary>
-    public static string Token(
+    private string Token(Guid tenant, string sub, bool scope = true) =>
+        DelegatedToken(api, tenant, sub, scope);
+
+    /// <summary>
+    /// A delegated token as the gateway mints one for a chat message (ADR 018), spelled out here
+    /// so the contract is pinned, and signed with the key of <paramref name="api"/>: another
+    /// API's key service would not validate it. <paramref name="customize"/> breaks it for a
+    /// single test.
+    /// </summary>
+    public static string DelegatedToken(
+        WebApplicationFactory<Program> api,
         Guid tenant,
         string sub,
         bool scope = true,
-        string client = "normetry-dev"
-    ) =>
-        ApiFactory.CreateToken(token =>
+        Guid? establishment = null,
+        Action<SecurityTokenDescriptor>? customize = null
+    )
+    {
+        var now = api.Services.GetRequiredService<TimeProvider>().GetUtcNow().UtcDateTime;
+        var descriptor = new SecurityTokenDescriptor
         {
-            token.Claims["tenant_id"] = tenant.ToString();
-            token.Claims["sub"] = sub;
-            token.Claims["scope"] = scope ? $"openid profile {Scope}" : "openid profile";
-            token.Claims["azp"] = client;
-        });
+            Issuer = "normetry-core",
+            Audience = "normetry-mcp",
+            IssuedAt = now,
+            NotBefore = now,
+            Expires = now.AddMinutes(5),
+            SigningCredentials = new SigningCredentials(
+                api.Services.GetRequiredService<DelegatedTokens>().Key,
+                SecurityAlgorithms.HmacSha256
+            ),
+            Claims = new Dictionary<string, object>
+            {
+                ["sub"] = sub,
+                ["azp"] = "normetry-chat",
+                ["tenant_id"] = tenant.ToString(),
+                ["establishment_id"] = (establishment ?? Guid.NewGuid()).ToString(),
+                ["conversation_id"] = Guid.NewGuid().ToString(),
+                ["jti"] = Guid.NewGuid().ToString(),
+            },
+        };
+        if (scope)
+        {
+            descriptor.Claims["scope"] = Scope;
+        }
+        customize?.Invoke(descriptor);
+        return new JsonWebTokenHandler { SetDefaultTimesOnTokenCreation = false }.CreateToken(
+            descriptor
+        );
+    }
 
     /// <summary>The SDK client over the in-memory server, streamable HTTP.</summary>
     public static Task<McpClient> ConnectAsync(WebApplicationFactory<Program> api, string? token)
@@ -527,6 +664,25 @@ public sealed class McpServerTests : IAsyncDisposable
                 .Select(item => item.GetProperty("id").GetGuid()),
         ];
 
+    private static async Task<string[]> ToolNamesAsync(McpClient client) =>
+        [.. (await client.ListToolsAsync(cancellationToken: Ct)).Select(tool => tool.Name)];
+
+    /// <summary>The catalog tool's answer, as the chat reads it.</summary>
+    private static async Task<JsonElement> CapabilitiesAsync(McpClient client) =>
+        JsonDocument
+            .Parse(Text(await client.CallToolAsync(Describe, cancellationToken: Ct)))
+            .RootElement;
+
+    private static string? TextOf(JsonElement item, string property) =>
+        item.TryGetProperty(property, out var value) ? value.GetString() : null;
+
+    private static async Task<bool> IsAllowedAsync(McpClient client, string tool) =>
+        (await CapabilitiesAsync(client))
+            .EnumerateArray()
+            .Single(item => item.GetProperty("name").GetString() == tool)
+            .GetProperty("allowed")
+            .GetBoolean();
+
     private string[] AllTools() =>
         [
             .. api
@@ -534,13 +690,17 @@ public sealed class McpServerTests : IAsyncDisposable
                 .Value.ToolCollection!.Select(tool => tool.ProtocolTool.Name),
         ];
 
-    /// <summary>The API's own tools (not this test's probes) with what each requires.</summary>
+    /// <summary>
+    /// The API's own tools that read data (not this test's probes, and not the catalog tool, which
+    /// needs the scope only) with what each requires.
+    /// </summary>
     private (string Name, string McpPermission, string[] DataPermissions)[] ProductTools() =>
         [
             .. api
                 .Services.GetRequiredService<IOptions<McpServerOptions>>()
                 .Value.ToolCollection!.Where(tool =>
                     !ProbeTools.Names.Contains(tool.ProtocolTool.Name)
+                    && tool.ProtocolTool.Name != Describe
                 )
                 .Select(tool =>
                     (
@@ -563,15 +723,22 @@ public sealed class McpServerTests : IAsyncDisposable
         ];
 
     /// <summary>
-    /// Tools only this test's API has: one returns the marker, one fails. Both take it as an
-    /// argument.
+    /// Tools only this test's API has: one returns the marker, one fails (both take it as an
+    /// argument), and one returns the establishment a tool reads.
     /// </summary>
     [McpServerToolType]
-    public sealed class ProbeTools
+    internal sealed class ProbeTools
     {
         public const string Echo = "probe_echo";
         public const string Fail = "probe_fail";
-        public static readonly string[] Names = [Echo, Fail];
+        public const string Establishment = "probe_establishment";
+        public static readonly string[] Names = [Echo, Fail, Establishment];
+
+        [McpServerTool(Name = Establishment, ReadOnly = true)]
+        [RequirePermission(Permissions.Mcp.ListEstablishments)]
+        [RequireScope(Scope)]
+        public static Guid EstablishmentOf(TokenEstablishment establishment, string? ignored) =>
+            establishment.Id;
 
         [McpServerTool(Name = Echo)]
         [RequirePermission(Permissions.Mcp.ListEstablishments)]

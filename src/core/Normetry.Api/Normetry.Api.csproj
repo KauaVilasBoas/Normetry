@@ -8,6 +8,7 @@
   </ItemGroup>
   <ItemGroup>
     <InternalsVisibleTo Include="Normetry.UnitTests" />
+    <InternalsVisibleTo Include="Normetry.IntegrationTests" />
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\Normetry.Application\Normetry.Application.csproj" />

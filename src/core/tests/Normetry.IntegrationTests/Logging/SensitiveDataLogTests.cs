@@ -15,6 +15,7 @@ using Normetry.Infrastructure.Messaging;
 using Normetry.IntegrationTests.Database;
 using Normetry.IntegrationTests.Documents;
 using Normetry.IntegrationTests.Inspections;
+using Normetry.IntegrationTests.Mcp;
 using Xunit;
 
 namespace Normetry.IntegrationTests.Logging;
@@ -209,6 +210,52 @@ public sealed class SensitiveDataLogTests
         Assert.Contains(logs.Lines, line => line.Contains("is refused"));
         Assert.Contains(logs.Lines, line => line.Contains("Dead-lettering"));
         Assert.Contains(logs.Tags, tag => tag.Contains($"normetry.tenant_id={completed.Tenant}"));
+    }
+
+    /// <summary>
+    /// A delegated token (ADR 018) is a credential: accepted on <c>/mcp</c>, refused on another
+    /// endpoint or refused on <c>/mcp</c> for its signature, it is written nowhere.
+    /// </summary>
+    [Fact]
+    public async Task A_delegated_token_is_in_no_log_line_or_trace_tag_accepted_or_refused()
+    {
+        using var logs = new LogCapture();
+        await using var api = db.Api.WithWebHostBuilder(builder =>
+            builder.ConfigureLogging(logs.Attach)
+        );
+        var target = await TestTenants.NewTargetAsync(db, indexed: false);
+        var accepted = McpServerTests.DelegatedToken(api, target.Tenant, target.Owner);
+        // Signed by another API's key.
+        var forged = McpServerTests.DelegatedToken(db.Api, target.Tenant, target.Owner);
+
+        await using (var mcp = await McpServerTests.ConnectAsync(api, accepted))
+        {
+            await mcp.CallToolAsync("list_establishments", cancellationToken: Ct);
+            await mcp.CallToolAsync("describe_capabilities", cancellationToken: Ct);
+        }
+        using var withAccepted = api.CreateClient(accepted);
+        using var withForged = api.CreateClient(forged);
+        using var elsewhere = await withAccepted.GetAsync("/me", Ct);
+        using var refused = await withForged.PostAsync(
+            McpServerTests.Path,
+            new StringContent("{}", Encoding.UTF8, "application/json"),
+            Ct
+        );
+
+        Assert.Equal(HttpStatusCode.Unauthorized, elsewhere.StatusCode);
+        Assert.Equal(HttpStatusCode.Unauthorized, refused.StatusCode);
+        foreach (var token in new[] { accepted, forged })
+        {
+            // Each part alone: the claims and the signature are what must not leak.
+            foreach (var part in token.Split('.')[1..])
+            {
+                Assert.DoesNotContain(logs.Lines, line => line.Contains(part));
+                Assert.DoesNotContain(logs.Tags, tag => tag.Contains(part));
+            }
+        }
+        // The capture works: both calls were audited, and both refusals logged.
+        Assert.Equal(2, logs.Lines.Count(line => line.Contains("MCP tool call")));
+        Assert.Contains(logs.Lines, line => line.Contains("was not authenticated"));
     }
 
     private static async Task<Guid> StartAsync(
