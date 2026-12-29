@@ -360,6 +360,7 @@ public sealed class CatalogTests
         Assert.Contains(applied, id => id.EndsWith("_StoreProfilesInLumen"));
         Assert.Contains(applied, id => id.EndsWith("_SeedLumenPermissionCatalog"));
         Assert.Contains(applied, id => id.EndsWith("_AddAuditEvents"));
+        Assert.Contains(applied, id => id.EndsWith("_AddAuditReadPermission"));
         // Lumen's own history is next to its tables, not in public.
         Assert.Equal(
             ["20260714210804_InitialLumenAuthorizationSchemaPostgres"],
