@@ -10,6 +10,7 @@ from normetry_ai.api import create_app
 from normetry_ai.api.app import TRACING_VARIABLES
 from normetry_ai.api.auth import INTERNAL_TOKEN_HEADER
 from normetry_ai.api.context import (
+    DELEGATED_TOKEN_HEADER,
     DOCUMENTS_READ_HEADER,
     ESTABLISHMENT_HEADER,
     JURISDICTION_HEADER,
@@ -142,6 +143,11 @@ def _context_client() -> TestClient:
             "documents_read": ctx.documents_read,
         }
 
+    # Test-only as well: no real route ever returns the delegated token.
+    @app.get("/delegated")
+    def delegated(ctx: Annotated[RequestContext, Depends(request_context)]) -> dict[str, object]:
+        return {"token": ctx.delegated_token, "shown": repr(ctx)}
+
     return TestClient(app)
 
 
@@ -224,6 +230,43 @@ def test_context_without_exactly_one_valid_value_each_gets_400(
     assert response.json() == {"detail": "Missing or invalid internal context headers."}
 
 
+DELEGATED = "eyJhbGciOiJIUzI1NiJ9.delegated.signature"
+
+
+def test_the_delegated_token_is_read_when_sent_and_never_shown() -> None:
+    headers = {**AUTH, TENANT_HEADER: TENANT, USER_HEADER: USER}
+
+    absent = _context_client().get("/delegated", headers=headers)
+    sent = _context_client().get(
+        "/delegated", headers={**headers, DELEGATED_TOKEN_HEADER: DELEGATED}
+    )
+
+    assert absent.json()["token"] is None  # a turn without tools
+    assert sent.json()["token"] == DELEGATED
+    assert DELEGATED not in sent.json()["shown"]  # a logged context never carries it
+
+
+@pytest.mark.parametrize(
+    "values",
+    [
+        [
+            "",
+        ],
+        [DELEGATED, DELEGATED],
+    ],
+    ids=["empty", "repeated"],
+)
+def test_a_delegated_token_header_sent_empty_or_twice_gets_400(values: list[str]) -> None:
+    headers = [*AUTH.items(), (TENANT_HEADER, TENANT), (USER_HEADER, USER)]
+
+    response = _context_client().get(
+        "/delegated", headers=headers + [(DELEGATED_TOKEN_HEADER, value) for value in values]
+    )
+
+    assert response.status_code == 400
+    assert DELEGATED not in response.text
+
+
 ESTABLISHMENT = "2b9c1d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e"
 OTHER_ESTABLISHMENT = "33333333-3333-4333-8333-333333333333"
 CALLER = [*AUTH.items(), (TENANT_HEADER, TENANT), (USER_HEADER, USER)]
@@ -236,8 +279,12 @@ def _establishment_client() -> TestClient:
     @app.get("/establishments/{establishment_id}/context")
     def context(
         ctx: Annotated[EstablishmentContext, Depends(establishment_context)],
-    ) -> dict[str, str]:
-        return {"establishment_id": str(ctx.establishment_id), "jurisdiction": ctx.jurisdiction}
+    ) -> dict[str, str | None]:
+        return {
+            "establishment_id": str(ctx.establishment_id),
+            "jurisdiction": ctx.jurisdiction,
+            "token": ctx.delegated_token,
+        }
 
     return TestClient(app)
 
@@ -245,11 +292,20 @@ def _establishment_client() -> TestClient:
 def test_establishment_context_carries_the_establishment_headers() -> None:
     response = _establishment_client().get(
         f"/establishments/{ESTABLISHMENT}/context",
-        headers=[*CALLER, (ESTABLISHMENT_HEADER, ESTABLISHMENT), (JURISDICTION_HEADER, "BR")],
+        headers=[
+            *CALLER,
+            (ESTABLISHMENT_HEADER, ESTABLISHMENT),
+            (JURISDICTION_HEADER, "BR"),
+            (DELEGATED_TOKEN_HEADER, DELEGATED),
+        ],
     )
 
     assert response.status_code == 200
-    assert response.json() == {"establishment_id": ESTABLISHMENT, "jurisdiction": "BR"}
+    assert response.json() == {
+        "establishment_id": ESTABLISHMENT,
+        "jurisdiction": "BR",
+        "token": DELEGATED,
+    }
 
 
 @pytest.mark.parametrize(
