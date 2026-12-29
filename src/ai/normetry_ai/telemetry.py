@@ -15,9 +15,16 @@ from opentelemetry.util.http import (
 )
 
 from normetry_ai.api.auth import INTERNAL_TOKEN_HEADER
+from normetry_ai.api.context import DELEGATED_TOKEN_HEADER
 
 # Redacted even if header capture is switched on through OTEL_* variables.
-_ALWAYS_SANITIZED = [INTERNAL_TOKEN_HEADER, "authorization", "cookie", "set-cookie"]
+_ALWAYS_SANITIZED = [
+    INTERNAL_TOKEN_HEADER,
+    DELEGATED_TOKEN_HEADER,
+    "authorization",
+    "cookie",
+    "set-cookie",
+]
 
 
 def instrument(app: FastAPI) -> None:
