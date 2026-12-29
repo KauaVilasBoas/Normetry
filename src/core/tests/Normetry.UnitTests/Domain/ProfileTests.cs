@@ -34,6 +34,7 @@ public sealed class ProfileTests
                 .All.Where(name =>
                     name != Permissions.Profiles.Manage
                     && name != Permissions.Mcp.ListEstablishments
+                    && name != Permissions.Mcp.StartInspection
                     && name != Permissions.Audit.Read
                 )
                 .Order(StringComparer.Ordinal),

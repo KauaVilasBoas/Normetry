@@ -56,6 +56,7 @@ public sealed class CatalogTests
                 "inspections",
                 "outbox_messages",
                 "outbox_tenants",
+                "pending_actions",
                 "tenant_profiles",
                 "tenants",
                 "users",
@@ -92,6 +93,7 @@ public sealed class CatalogTests
                 "outbox_messages.outbox_messages_tenant ALL app_core",
                 "outbox_tenants.outbox_tenants_dispatcher SELECT core_dispatcher",
                 "outbox_tenants.outbox_tenants_insert INSERT app_core",
+                "pending_actions.pending_actions_tenant ALL app_core",
                 "tenant_profiles.tenant_profiles_tenant ALL app_core",
                 "tenants.tenants_insert INSERT app_core",
                 "tenants.tenants_select SELECT app_core",
@@ -151,6 +153,9 @@ public sealed class CatalogTests
                 "outbox_messages app_core UPDATE",
                 "outbox_tenants app_core INSERT",
                 "outbox_tenants core_dispatcher SELECT",
+                "pending_actions app_core INSERT",
+                "pending_actions app_core SELECT",
+                "pending_actions app_core UPDATE",
                 "tenant_profiles app_core DELETE",
                 "tenant_profiles app_core INSERT",
                 "tenant_profiles app_core SELECT",
@@ -297,6 +302,7 @@ public sealed class CatalogTests
     [InlineData("SELECT * FROM core.findings")]
     [InlineData("SELECT * FROM core.action_items")]
     [InlineData("SELECT * FROM core.inspection_counts")]
+    [InlineData("SELECT * FROM core.pending_actions")]
     [InlineData("SELECT * FROM core.users")]
     [InlineData("SELECT * FROM core.tenants")]
     [InlineData("SELECT * FROM core.establishments")]
@@ -361,6 +367,8 @@ public sealed class CatalogTests
         Assert.Contains(applied, id => id.EndsWith("_SeedLumenPermissionCatalog"));
         Assert.Contains(applied, id => id.EndsWith("_AddAuditEvents"));
         Assert.Contains(applied, id => id.EndsWith("_AddAuditReadPermission"));
+        Assert.Contains(applied, id => id.EndsWith("_CreatePendingActions"));
+        Assert.Contains(applied, id => id.EndsWith("_AddStartInspectionToolPermission"));
         // Lumen's own history is next to its tables, not in public.
         Assert.Equal(
             ["20260714210804_InitialLumenAuthorizationSchemaPostgres"],
