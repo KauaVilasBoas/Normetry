@@ -122,7 +122,11 @@ export function statusText(
     case "expired":
       return { title: say.expired, line: timed(say.expiredAt, action?.expiresAt) };
     case "gone":
-      return { title: say.gone, line: say.goneBody };
+      // A status the web does not know may have done something: the title alone.
+      return {
+        title: say.gone,
+        line: action && action.status !== pendingActionStatuses.pending ? undefined : say.goneBody,
+      };
     case "unknown":
       return { title: say.unknown, line: say.unknownBody };
   }
@@ -168,7 +172,7 @@ export function refusalNote(
  * answers. Confirm and Cancel go to the core with the card's id alone; a second press while one
  * is in flight sends nothing. One timer flips a pending card to expired. `announce` says what the
  * user cannot see change: a `live` card becoming confirmable or failing to load, a pending card
- * decided or expired, a refused press.
+ * decided or expired, a press that was refused or may not have gone through.
  */
 export function useProposal({
   part,
@@ -217,7 +221,9 @@ export function useProposal({
     return () => clearTimeout(timer);
   }, [expiry, now]);
 
-  const seen = useRef<ProposalState>(state);
+  // A live card starts as loading, so one that is drawn already pending (the read answered while
+  // a claim before it was revealing) still says its arrival.
+  const seen = useRef<ProposalState>(live ? "loading" : state);
   const sayChange = useEffectEvent((before: ProposalState) => {
     if (state === "pending") {
       if (live && before === "loading") announce(format(copy.chat.proposal.arrived, { title }));
@@ -240,15 +246,19 @@ export function useProposal({
     if (before !== state) sayChange(before);
   }, [state]);
 
-  /** The cards again, without the query's error state: a failure here leaves the card as it is. */
+  /**
+   * The cards again, without the query's error state: a failure here leaves the card as it is.
+   * Resolves this card as the core has it now, null when it is not among them, undefined when the
+   * read failed.
+   */
   const reread = async () => {
-    if (conversationId === undefined) return false;
+    if (conversationId === undefined) return undefined;
     try {
       const cards = await api.get<unknown[]>(conversationPendingActionsPath(conversationId));
       queryClient.setQueryData(key, cards);
-      return true;
+      return cards.map(toPendingAction).find((item) => item?.id === part.id) ?? null;
     } catch {
-      return false;
+      return undefined;
     }
   };
 
@@ -265,8 +275,12 @@ export function useProposal({
       await query.refetch();
       return;
     }
-    // The request may have reached the core: its status first, the note only if that fails too.
-    if ((result.status === 0 || result.status >= 500) && (await reread())) return;
+    // The request may have reached the core: its status first. A status that changed speaks for
+    // itself; a card still pending, or a read that failed too, gets the note.
+    if (result.status === 0 || result.status >= 500) {
+      const current = await reread();
+      if (current !== undefined && (!current || stateOf(current, Date.now()) !== "pending")) return;
+    }
     const next = refusalNote(result, action?.expiresAt ?? "", Date.now());
     if (next.kind === "denied") setDenied(true);
     setNote(next);
@@ -293,6 +307,7 @@ export function useProposal({
     setWorking(undefined);
   };
 
+  const confirmShown = state === "pending" && !denied;
   const result = state === "confirmed" ? action?.result : undefined;
   const inspection =
     result?.kind === resultKinds.inspection && can(me, permissions.inspections.read)
@@ -306,8 +321,9 @@ export function useProposal({
     action,
     working,
     note: state === "pending" ? note : undefined,
-    confirmShown: state === "pending" && !denied,
-    expires: state === "pending" ? timed(copy.chat.proposal.expires, action?.expiresAt) : undefined,
+    confirmShown,
+    // The sentence and the expiry are about confirming: they go with Confirm.
+    expires: confirmShown ? timed(copy.chat.proposal.expires, action?.expiresAt) : undefined,
     /** The confirmed inspection to link to, when it is the selected establishment's. */
     inspectionId: inspection?.establishmentId === establishmentId ? inspection.id : undefined,
     elsewhere: inspection !== undefined && inspection.establishmentId !== establishmentId,
