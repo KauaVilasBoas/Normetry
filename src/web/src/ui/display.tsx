@@ -55,7 +55,9 @@ export function TypeTile({ type }: { type: string }) {
  * with a `label` that says what kind of thing this is, a `title`, an optional `count`, the body in
  * a scroller at most 320px tall and an optional `footer`. A group named by the label and the
  * title (`titleId`, which a table inside can be named by too) and described by the footer. The
- * scroller takes a tab stop only when it overflows. `fade`: it fades in.
+ * scroller takes a tab stop only when it overflows. `fade`: it fades in. `icon`: what kind of thing
+ * it is. `bounded={false}` drops the maximum height, the scroller and its tab stop, for a body
+ * that holds buttons. `busy`: the group is `aria-busy`.
  */
 export function RecordBlock({
   titleId,
@@ -64,6 +66,9 @@ export function RecordBlock({
   count,
   footer,
   fade = false,
+  icon: Icon = Database,
+  bounded = true,
+  busy,
   children,
 }: {
   titleId: string;
@@ -72,6 +77,9 @@ export function RecordBlock({
   count?: string;
   footer?: string;
   fade?: boolean;
+  icon?: LucideIcon;
+  bounded?: boolean;
+  busy?: boolean;
   children: ReactNode;
 }) {
   const { scroller, overflows } = useOverflows<HTMLDivElement>();
@@ -82,10 +90,11 @@ export function RecordBlock({
       role="group"
       aria-labelledby={`${labelId} ${titleId}`}
       aria-describedby={footer === undefined ? undefined : footerId}
+      aria-busy={busy}
       className={`rounded-sm bg-inset pb-3 ${fade ? "motion-safe:animate-fade-in" : ""}`}
     >
       <div className="flex gap-2 px-3 pt-3 pb-2">
-        <Database aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-text-secondary" />
+        <Icon aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-text-secondary" />
         <div className="min-w-0 flex-1">
           <p id={labelId} className="text-caption font-medium text-text-secondary">
             {label}
@@ -100,14 +109,18 @@ export function RecordBlock({
           </div>
         </div>
       </div>
-      <div
-        ref={scroller}
-        // The scroller clips a ring drawn outside it.
-        tabIndex={overflows ? 0 : undefined}
-        className="max-h-80 overflow-auto focus-visible:-outline-offset-2"
-      >
-        {children}
-      </div>
+      {bounded ? (
+        <div
+          ref={scroller}
+          // The scroller clips a ring drawn outside it.
+          tabIndex={overflows ? 0 : undefined}
+          className="max-h-80 overflow-auto focus-visible:-outline-offset-2"
+        >
+          {children}
+        </div>
+      ) : (
+        children
+      )}
       {footer !== undefined && (
         <p id={footerId} className="px-3 pt-2 text-caption text-text-secondary tabular-nums">
           {footer}
