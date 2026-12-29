@@ -218,6 +218,11 @@ export function ConversationPane({
                   <Answer
                     turn={turn}
                     regulation={regulation}
+                    proposals={{
+                      conversationId: asked.savedId,
+                      establishmentId: establishment.id,
+                      announce,
+                    }}
                     openCitationId={openCitationId}
                     onOpenSource={onOpenSource}
                     onRetry={turn.live && turn === lastTurn ? () => asked.retry(turn) : undefined}

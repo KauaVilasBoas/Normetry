@@ -8,13 +8,24 @@ import { media, useMediaQuery } from "../ui/media";
 import { Button, CitationChip, Spinner } from "../ui/primitives";
 import { answering, chipId, type Turn } from "./answers";
 import { useWordReveal } from "./conversation";
+import { ProposalPart } from "./ProposalPart";
 import { RecordNotice, RecordPart } from "./RecordPart";
 
 export const SOURCE_PANEL_ID = "source-panel";
 
+/** What a confirmation card needs from the conversation it sits in. */
+interface ProposalContext {
+  /** The saved conversation, whose cards the core holds. */
+  conversationId: string | undefined;
+  /** The selected establishment. */
+  establishmentId: string;
+  announce: (text: string) => void;
+}
+
 interface AnswerProps {
   turn: Turn;
   regulation: string;
+  proposals: ProposalContext;
   openCitationId: string | undefined;
   onOpenSource: (citation: Citation) => void;
   /** Only on the latest turn asked in this view, once it failed. */
@@ -27,6 +38,7 @@ interface AnswerProps {
 export function Answer({
   turn,
   regulation,
+  proposals,
   openCitationId,
   onOpenSource,
   onRetry,
@@ -38,6 +50,7 @@ export function Answer({
       parts={turn.parts}
       language={turn.language}
       live={turn.live}
+      proposals={proposals}
       openCitationId={openCitationId}
       onOpenSource={onOpenSource}
     />
@@ -161,8 +174,8 @@ function SystemMessage({
 }
 
 /**
- * An answer's parts in arrival order: claims, each with its chips, and the organization's records
- * (blocks and notices), 12px between claims and 16px around the others. A live answer reveals a
+ * An answer's parts in arrival order: claims, each with its chips, the organization's records
+ * (blocks and notices) and confirmation cards, 12px between claims and 16px around the others. A live answer reveals a
  * claim word by word; the partial text is hidden from screen readers, which get the whole claim
  * beside it, and its chips appear once it is complete. A part waits for every part before it, so
  * nothing reorders; a block or notice then shows whole. Under reduced motion, or from history,
@@ -172,12 +185,14 @@ function Parts({
   parts,
   language,
   live,
+  proposals,
   openCitationId,
   onOpenSource,
 }: {
   parts: AnswerPart[];
   language: string | undefined;
   live: boolean;
+  proposals: ProposalContext;
   openCitationId: string | undefined;
   onOpenSource: (citation: Citation) => void;
 }) {
@@ -200,6 +215,12 @@ function Parts({
           return (
             <div key={index} className={gap}>
               <RecordPart part={part} fade={live} />
+            </div>
+          );
+        if (part.type === partTypes.proposal)
+          return (
+            <div key={index} className={gap}>
+              <ProposalPart part={part} live={live} {...proposals} />
             </div>
           );
         if (part.type !== partTypes.claim)

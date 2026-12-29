@@ -237,6 +237,26 @@ describe("toPart", () => {
     expect(toPart(undefined, tool, "")).toBeNull();
     expect(toPart("not_allowed", null, "")).toBeNull();
   });
+
+  it("keeps only a proposal's reference, and drops one without an id", () => {
+    const sent = {
+      id: "a-1",
+      tool: "start_inspection",
+      title: "Start a simulated inspection",
+      details: [{ label: "Establishment", value: "From the stream" }],
+      status: "Confirmed",
+      expiresAt: "2099-01-01T00:00:00Z",
+    };
+
+    expect(toPart("proposal", sent, "t")).toEqual({
+      type: "proposal",
+      id: "a-1",
+      tool: "start_inspection",
+      title: "Start a simulated inspection",
+    });
+    expect(toPart("proposal", { ...sent, id: " " }, "t")).toBeNull();
+    expect(toPart("proposal", { ...sent, id: 7 }, "t")).toBeNull();
+  });
 });
 
 describe("toTurns", () => {

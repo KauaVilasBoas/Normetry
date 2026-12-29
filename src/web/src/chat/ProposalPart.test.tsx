@@ -1,0 +1,713 @@
+import { configure, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { describe, expect, it, vi } from "vitest";
+import { App } from "../App";
+import { createAuth } from "../auth/session";
+import {
+  establishments,
+  expectNoAxeViolations,
+  fakeOidc,
+  me,
+  mockViewport,
+  sseResponse,
+  stubApi,
+} from "../test/fakes";
+
+// The chat has no hub; the inspection a confirmed card links to connects and stays quiet.
+vi.mock("@microsoft/signalr", () => import("../test/signalr"));
+
+// The polite region repeats what the card shows: queries by text look at the screen, `announced()`
+// at the region.
+configure({ defaultIgnore: "script, style, [aria-live] p" });
+
+type Routes = Parameters<typeof stubApi>[0];
+
+const storageKey = `normetry.establishment.${me.tenantId}.${me.userId}`;
+const question = "Start an inspection, please.";
+const summary = {
+  id: "c-1",
+  establishmentId: "e-lisboa",
+  title: question,
+  updatedAt: "2026-12-29T15:42:00",
+};
+const asked = { id: "m1", role: "user", text: question, createdAt: "" };
+
+/** What the stream and a stored message carry: a reference and a fallback label. */
+const part = { id: "a-1", tool: "start_inspection", title: "Start inspection (tool)" };
+const title = "Start a simulated inspection";
+const sentence =
+  "Nothing has been done yet. If you confirm, Normetry does this in your name and records it in the audit trail.";
+const footer = "You can confirm until Dec 29, 2099, 3:52 PM.";
+const again = "Nothing was done. You can confirm again until Dec 29, 2099, 3:52 PM.";
+
+/** The core's copy of the card: pending, expiring far ahead (local time). */
+const card = (overrides: object = {}) => ({
+  id: "a-1",
+  action: "start_inspection",
+  title,
+  details: [
+    { label: "Establishment", value: "Bistro Lisboa" },
+    { label: "Regulation", value: "Regulation (EC) 852/2004" },
+  ],
+  status: "Pending",
+  expiresAt: "2099-12-29T15:52:00",
+  decidedAt: null,
+  result: null,
+  ...overrides,
+});
+const confirmed = (overrides: object = {}) =>
+  card({
+    status: "Confirmed",
+    decidedAt: "2026-12-29T15:45:00",
+    result: { kind: "inspection", id: "i-1", establishmentId: "e-lisboa" },
+    ...overrides,
+  });
+const cancelled = card({ status: "Cancelled", decidedAt: "2026-12-29T15:46:00" });
+
+const cards = "/pending-actions?conversationId=c-1";
+const confirmRoute = "POST /pending-actions/a-1/confirm";
+const cancelRoute = "POST /pending-actions/a-1/cancel";
+const problem = (status: number, code: string, headers?: Record<string, string>) => ({
+  status,
+  body: { code },
+  headers,
+});
+const never = () => new Promise<Response>(() => {});
+const offline = () => Promise.reject(new TypeError("Failed to fetch"));
+
+function renderChat(routes: Routes, { path = "/conversations/c-1", width = 1280 } = {}) {
+  mockViewport(width);
+  localStorage.setItem(storageKey, "e-lisboa");
+  window.history.replaceState(null, "", path);
+  const fetch = stubApi({
+    "/me": { body: me },
+    "/establishments": { body: establishments },
+    "/ai/conversations": { body: [summary] },
+    "/chat/quota": { body: { limit: 20, remaining: 12, resetsAt: "2026-12-30T00:00:00Z" } },
+    ...routes,
+  });
+  render(<App auth={createAuth(fakeOidc().oidc)} />);
+  return fetch;
+}
+
+/** A reopened conversation whose stored answer holds the card. */
+function openStored(routes: Routes, options?: { width?: number; parts?: unknown[] }) {
+  const answer = {
+    id: "m2",
+    role: "assistant",
+    kind: "answer",
+    language: "en",
+    claims: [],
+    parts: options?.parts ?? [{ type: "proposal", ...part }],
+    createdAt: "2026-12-29T15:42:00",
+  };
+  return renderChat(
+    { "/ai/conversations/c-1": { body: { ...summary, messages: [asked, answer] } }, ...routes },
+    options,
+  );
+}
+
+/** A new conversation whose answer streams from the returned response. */
+async function askLive(routes: Routes) {
+  const stream = sseResponse();
+  const fetch = renderChat(
+    {
+      "POST /ai/establishments/e-lisboa/conversations": {
+        status: 201,
+        body: { ...summary, title: null },
+      },
+      "POST /ai/establishments/e-lisboa/conversations/c-1/messages": () =>
+        Promise.resolve(stream.response),
+      ...routes,
+    },
+    { path: "/ask" },
+  );
+  await userEvent.type(
+    await screen.findByRole("textbox", { name: "Your question" }),
+    `${question}{Enter}`,
+  );
+  return { stream, fetch };
+}
+
+const group = (name = title) => screen.findByRole("group", { name: `Proposed action ${name}` });
+const button = (name: string) => screen.getByRole("button", { name });
+const announced = () =>
+  [...document.querySelectorAll("[aria-live='polite'] p")].map((line) => line.textContent);
+const calls = (fetch: ReturnType<typeof stubApi>, path: string, method?: string) =>
+  fetch.mock.calls.filter(
+    ([input, init]) => input === `/api${path}` && (!method || init?.method === method),
+  );
+/** The status row or note that names itself by this title (the notice, which takes focus). */
+const notice = (text: string) => screen.getByText(text).closest("[tabindex='-1']");
+
+describe("a live card", () => {
+  it("shows only its place until the core's read answers, then the core's own copy", async () => {
+    let answer!: (response: Response) => void;
+    const { stream, fetch } = await askLive({
+      [cards]: () => new Promise<Response>((resolve) => (answer = resolve)),
+    });
+
+    stream.send("proposal", { ...part, details: [{ label: "Planted", value: "From the stream" }] });
+    stream.send("done", {});
+
+    const placeholder = await group(part.title);
+    expect(placeholder).toHaveAttribute("aria-busy", "true");
+    expect(placeholder).toHaveClass("bg-inset", "motion-safe:animate-fade-in");
+    expect(within(placeholder).getByText("Checking the current status…")).toBeVisible();
+    expect(within(placeholder).queryByRole("button")).toBeNull();
+    expect(within(placeholder).queryByRole("term")).toBeNull();
+    expect(screen.queryByText("From the stream")).toBeNull();
+    expect(screen.getByRole("textbox", { name: "Your question" })).toHaveFocus();
+    expect(announced().join(" ")).not.toMatch(/Proposed action|Checking the current status/);
+    // A card alone is a complete answer.
+    expect(screen.queryByText(/There isn't enough basis/)).toBeNull();
+    await expectNoAxeViolations();
+
+    answer(new Response(JSON.stringify([card()])));
+
+    const shown = await group();
+    expect(shown).toHaveAttribute("aria-busy", "false");
+    expect(shown).toHaveAccessibleDescription(footer);
+    expect(within(shown).getByText("Bistro Lisboa")).toBeVisible();
+    expect(
+      within(shown)
+        .getAllByRole("term")
+        .map((term) => term.textContent),
+    ).toEqual(["Establishment", "Regulation"]);
+    expect(within(shown).getByText(sentence)).toBeVisible();
+    expect(screen.queryByText(part.title)).toBeNull();
+    const [cancel, confirm] = within(shown).getAllByRole("button");
+    expect(cancel).toHaveAccessibleName("Cancel");
+    expect(confirm).toHaveAccessibleName("Start inspection");
+    expect(confirm).toHaveAccessibleDescription(sentence);
+    expect(confirm).toHaveClass("bg-mint", "text-on-mint");
+    // Neither the card nor its copy takes focus, and Enter in the composer confirms nothing.
+    const composer = screen.getByRole("textbox", { name: "Your question" });
+    expect(composer).toHaveFocus();
+    await userEvent.keyboard("{Enter}");
+    await userEvent.tab({ shift: true });
+    expect(confirm).toHaveFocus();
+    await userEvent.tab({ shift: true });
+    expect(cancel).toHaveFocus();
+    expect(calls(fetch, "/pending-actions/a-1/confirm")).toHaveLength(0);
+    expect(
+      announced().filter(
+        (line) =>
+          line ===
+          `Proposed action: ${title}. Nothing has been done yet. Confirm or cancel it in the conversation.`,
+      ),
+    ).toHaveLength(1);
+    await expectNoAxeViolations();
+  });
+
+  it("says that its status could not be loaded, and Try again never lands on Confirm", async () => {
+    const { stream } = await askLive({ [cards]: [{ status: 400 }, { body: [card()] }] });
+
+    stream.send("proposal", part);
+    stream.send("done", {});
+
+    const unknown = "Couldn't load this action's current status.";
+    expect(await screen.findByText(unknown)).toBeVisible();
+    const shown = await group(part.title);
+    expect(within(shown).getByText("Check your connection and try again.")).toBeVisible();
+    expect(within(shown).queryByRole("button", { name: /Cancel|Start|Confirm/ })).toBeNull();
+    expect(announced()).toEqual(
+      expect.arrayContaining([unknown, "Check your connection and try again."]),
+    );
+    await expectNoAxeViolations();
+
+    const retry = within(shown).getByRole("button", { name: "Try again" });
+    retry.focus();
+    await userEvent.keyboard("{Enter}");
+
+    await waitFor(() => expect(screen.getByText(sentence)).toHaveFocus());
+    expect(button("Start inspection")).not.toHaveFocus();
+    expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+  });
+
+  it("reads the conversation's cards again when another one arrives", async () => {
+    const second = { ...part, id: "a-2" };
+    const fetch = openStored({
+      [cards]: [{ body: [cancelled] }, { body: [cancelled, card({ id: "a-2" })] }],
+      "POST /ai/establishments/e-lisboa/conversations/c-1/messages": () => {
+        const stream = sseResponse();
+        stream.send("proposal", second);
+        stream.send("done", {});
+        return Promise.resolve(stream.response);
+      },
+    });
+    expect(await screen.findByText("Cancelled. Nothing was done.")).toBeVisible();
+
+    await userEvent.type(screen.getByRole("textbox", { name: "Your question" }), "Again{Enter}");
+
+    expect(await screen.findByRole("button", { name: "Start inspection" })).toBeVisible();
+    expect(calls(fetch, cards)).toHaveLength(2);
+    expect(screen.getAllByRole("group", { name: `Proposed action ${title}` })).toHaveLength(2);
+  });
+});
+
+describe("a reopened conversation", () => {
+  it("shows a stored card as the core has it now, quietly, and it can be confirmed", async () => {
+    const fetch = openStored({
+      [cards]: { body: [card()] },
+      [confirmRoute]: { body: confirmed() },
+    });
+
+    const shown = await group();
+    expect(shown).not.toHaveClass("motion-safe:animate-fade-in");
+    expect(within(shown).getByText(footer)).toBeVisible();
+    expect(announced()).toEqual([]);
+    expect(calls(fetch, cards)).toHaveLength(1);
+    expect(document.activeElement).not.toBe(button("Start inspection"));
+
+    await userEvent.click(button("Start inspection"));
+
+    const done = "Confirmed. The inspection was requested.";
+    await waitFor(() => expect(notice(done)).toHaveFocus());
+    expect(within(shown).getByText("You confirmed this on Dec 29, 2026, 3:45 PM.")).toBeVisible();
+    expect(within(shown).getByText("Bistro Lisboa")).toBeVisible();
+    expect(within(shown).queryByRole("button")).toBeNull();
+    expect(within(shown).queryByText(sentence)).toBeNull();
+    expect(within(shown).queryByText(footer)).toBeNull();
+    expect(shown).not.toHaveAccessibleDescription();
+    expect(screen.getByText(done).parentElement?.parentElement?.querySelector("svg")).toHaveClass(
+      "text-mint",
+    );
+    expect(announced()).toEqual([done]);
+    // The card's id is the only input: no body, and nothing about the tenant or establishment.
+    const [[, init]] = calls(fetch, "/pending-actions/a-1/confirm", "POST");
+    expect(init?.body).toBeUndefined();
+    await expectNoAxeViolations();
+
+    await userEvent.tab();
+    const link = within(shown).getByRole("link", { name: "View inspection" });
+    expect(link).toHaveFocus();
+    expect(link).toHaveAttribute("href", "/inspections/i-1");
+  });
+
+  it("shows the placeholder while the read is on its way", async () => {
+    openStored({ [cards]: never });
+
+    const shown = await group(part.title);
+    expect(shown).toHaveAttribute("aria-busy", "true");
+    expect(within(shown).getByText("Checking the current status…")).toBeVisible();
+    expect(within(shown).queryByRole("button")).toBeNull();
+    expect(announced()).toEqual([]);
+  });
+
+  it("offers Try again on every card when the read fails, and says nothing", async () => {
+    openStored(
+      { [cards]: { status: 400 } },
+      {
+        parts: [
+          { type: "proposal", ...part },
+          { type: "proposal", ...part, id: "a-2" },
+        ],
+      },
+    );
+
+    expect(await screen.findAllByText("Couldn't load this action's current status.")).toHaveLength(
+      2,
+    );
+    expect(screen.getAllByRole("button", { name: "Try again" })).toHaveLength(2);
+    expect(screen.queryByRole("button", { name: /Cancel|Start|Confirm/ })).toBeNull();
+    expect(announced()).toEqual([]);
+  });
+
+  it.each([
+    [
+      "Cancelled",
+      cancelled,
+      "Cancelled. Nothing was done.",
+      "You cancelled this on Dec 29, 2026, 3:46 PM.",
+    ],
+    [
+      "Expired",
+      card({ status: "Expired", expiresAt: "2026-12-29T15:52:00" }),
+      "Expired. Nothing was done.",
+      "It wasn't confirmed by Dec 29, 2026, 3:52 PM. Ask again if you still want it.",
+    ],
+    [
+      "pending past its expiry",
+      card({ expiresAt: "2026-12-29T15:52:00" }),
+      "Expired. Nothing was done.",
+      "It wasn't confirmed by Dec 29, 2026, 3:52 PM. Ask again if you still want it.",
+    ],
+    [
+      "missing from the read",
+      card({ id: "a-9" }),
+      "This action is no longer available.",
+      "Nothing was done.",
+    ],
+    [
+      "of a status the web does not know",
+      card({ status: "Held" }),
+      "This action is no longer available.",
+      "Nothing was done.",
+    ],
+  ])("shows a card that is %s with no control", async (_, sent, row, line) => {
+    openStored({ [cards]: { body: [sent] } });
+
+    expect(await screen.findByText(row)).toBeVisible();
+    const shown = await screen.findByRole("group", { name: /^Proposed action/ });
+    expect(within(shown).getByText(line)).toBeVisible();
+    expect(within(shown).queryByRole("button")).toBeNull();
+    expect(within(shown).queryByRole("link")).toBeNull();
+    expect(within(shown).queryByText(sentence)).toBeNull();
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(announced()).toEqual([]);
+    await expectNoAxeViolations();
+  });
+
+  it("leaves out the time line when the decision's time is missing", async () => {
+    openStored({ [cards]: { body: [card({ status: "Cancelled" })] } });
+
+    expect(await screen.findByText("Cancelled. Nothing was done.")).toBeVisible();
+    expect(screen.queryByText(/You cancelled this on/)).toBeNull();
+  });
+
+  it("links a confirmed card only to an inspection the user can open here", async () => {
+    openStored({
+      "/me": {
+        body: { ...me, permissions: me.permissions.filter((p) => p !== "inspections.read") },
+      },
+      [cards]: { body: [confirmed()] },
+    });
+
+    expect(await screen.findByText("Confirmed. The inspection was requested.")).toBeVisible();
+    expect(screen.queryByRole("link", { name: "View inspection" })).toBeNull();
+    expect(screen.queryByText(/another establishment/)).toBeNull();
+  });
+
+  it("says a confirmed inspection belongs to another establishment", async () => {
+    openStored({
+      [cards]: {
+        body: [
+          confirmed({ result: { kind: "inspection", id: "i-1", establishmentId: "e-sao-paulo" } }),
+        ],
+      },
+    });
+
+    expect(
+      await screen.findByText(
+        "It belongs to another establishment. Switch to it to open the inspection.",
+      ),
+    ).toBeVisible();
+    expect(screen.queryByRole("link", { name: "View inspection" })).toBeNull();
+  });
+
+  it("shows text from the core literally, and nothing it does not know as a control", async () => {
+    const html = '<img src=x onerror="alert(1)"><a href="https://evil.example">Start</a>';
+    const url = "https://evil.example/confirm";
+    openStored({
+      [cards]: {
+        body: [
+          card({
+            action: "constructor",
+            title: html,
+            details: [{ label: html, value: url }, { label: "Dropped", value: 7 }, "not a row"],
+          }),
+        ],
+      },
+      [confirmRoute]: {
+        body: card({
+          action: "constructor",
+          title: " ",
+          status: "Confirmed",
+          decidedAt: "2026-12-29T15:45:00",
+          result: { kind: "export", id: "x-1", establishmentId: "e-lisboa" },
+        }),
+      },
+    });
+
+    const shown = await group(html);
+    expect(within(shown).getAllByText(html)).toHaveLength(2);
+    expect(within(shown).getByText(url)).toBeVisible();
+    expect(within(shown).queryByText("Dropped")).toBeNull();
+    expect(shown.querySelector("img, a")).toBeNull();
+    // An action the web does not know: the generic verb.
+    await userEvent.click(within(shown).getByRole("button", { name: "Confirm" }));
+
+    // A blank title, and a result the web does not know: no link.
+    expect(await screen.findByText("Confirmed.")).toBeVisible();
+    expect(await group("Action")).toBeVisible();
+    expect(screen.queryByRole("link", { name: "View inspection" })).toBeNull();
+  });
+
+  it("stacks the buttons at 360px, Cancel first, with nothing to scroll", async () => {
+    openStored({ [cards]: { body: [card()] } }, { width: 360 });
+
+    const shown = await group();
+    const [cancel, confirm] = within(shown).getAllByRole("button");
+    expect(cancel).toHaveAccessibleName("Cancel");
+    expect(confirm).toHaveAccessibleName("Start inspection");
+    expect(cancel.parentElement).toHaveClass("flex-col", "sm:flex-row", "sm:justify-end");
+    expect(shown.querySelector(".overflow-auto, [tabindex='0']")).toBeNull();
+    await expectNoAxeViolations();
+  });
+});
+
+describe("confirming and cancelling", () => {
+  it("sends one request however often Confirm is pressed, and keeps focus while working", async () => {
+    let answer!: (response: Response) => void;
+    const fetch = openStored({
+      [cards]: { body: [card()] },
+      [confirmRoute]: () => new Promise<Response>((resolve) => (answer = resolve)),
+    });
+    const shown = await group();
+    const confirm = button("Start inspection");
+
+    confirm.focus();
+    await userEvent.keyboard("{Enter}");
+    await userEvent.keyboard("{Enter}");
+    await userEvent.click(button("Cancel"));
+
+    const working = button("Starting…");
+    expect(working).toBe(confirm);
+    expect(working).toHaveAttribute("aria-disabled", "true");
+    expect(working).not.toBeDisabled();
+    expect(button("Cancel")).toHaveAttribute("aria-disabled", "true");
+    expect(shown).toHaveAttribute("aria-busy", "true");
+    expect(calls(fetch, "/pending-actions/a-1/confirm")).toHaveLength(1);
+    expect(calls(fetch, "/pending-actions/a-1/cancel")).toHaveLength(0);
+    await expectNoAxeViolations();
+
+    answer(new Response(JSON.stringify(confirmed())));
+
+    expect(await screen.findByText("Confirmed. The inspection was requested.")).toBeVisible();
+    expect(shown).toHaveAttribute("aria-busy", "false");
+  });
+
+  it("cancels, and focus lands on the status row", async () => {
+    let answer!: (response: Response) => void;
+    const fetch = openStored({
+      [cards]: { body: [card()] },
+      [cancelRoute]: () => new Promise<Response>((resolve) => (answer = resolve)),
+    });
+    await group();
+
+    button("Cancel").focus();
+    await userEvent.keyboard("{Enter}");
+
+    expect(button("Cancelling…")).toHaveFocus();
+    expect(button("Start inspection")).toHaveAttribute("aria-disabled", "true");
+    answer(new Response(JSON.stringify(cancelled)));
+
+    const row = "Cancelled. Nothing was done.";
+    await waitFor(() => expect(notice(row)).toHaveFocus());
+    expect(screen.getByText("You cancelled this on Dec 29, 2026, 3:46 PM.")).toBeVisible();
+    expect(screen.queryByRole("button", { name: /Cancel|Start/ })).toBeNull();
+    expect(announced()).toEqual([row]);
+    const [[, init]] = calls(fetch, "/pending-actions/a-1/cancel", "POST");
+    expect(init?.body).toBeUndefined();
+  });
+
+  it.each([
+    [
+      problem(409, "inspection_running"),
+      "An inspection is running.",
+      "You can run another one when it finishes.",
+    ],
+    [
+      problem(429, "inspection_quota", { "Retry-After": "7200" }),
+      "Your organization has run all of today's inspections.",
+      "You can run another inspection in 2 hours.",
+    ],
+    [
+      problem(409, "inspection_capacity"),
+      "Your organization is running as many inspections as it can at once.",
+      "You can run one here when an inspection of another establishment finishes.",
+    ],
+    [
+      problem(409, "no_indexed_documents"),
+      "This establishment has no indexed documents yet.",
+      "An inspection checks the establishment's own documents. Upload SOPs, logs or reports, and run it once at least one is indexed.",
+    ],
+    [
+      problem(429, "rate_limited", { "Retry-After": "3" }),
+      "Too many requests right now.",
+      "Try again in 3 seconds.",
+    ],
+    [problem(409, "something_new"), "Normetry refused this action.", undefined],
+  ])(
+    "keeps the card pending after the refusal %o, and Confirm asks again",
+    async (refusal, head, line) => {
+      const fetch = openStored({
+        [cards]: { body: [card()] },
+        [confirmRoute]: [refusal, { body: confirmed() }],
+      });
+      const shown = await group();
+      const confirm = button("Start inspection");
+
+      confirm.focus();
+      await userEvent.keyboard("{Enter}");
+
+      expect(await within(shown).findByText(head)).toBeVisible();
+      const lines = line === undefined ? [again] : [line, again];
+      lines.forEach((text) => expect(within(shown).getByText(text)).toBeVisible());
+      expect(confirm).toHaveFocus();
+      expect(confirm).toHaveAttribute("aria-disabled", "false");
+      expect(confirm).toHaveAccessibleDescription([head, ...lines, sentence].join(" "));
+      expect(button("Cancel")).toBeVisible();
+      expect(within(shown).getByText(footer)).toBeVisible();
+      expect(within(shown).queryByRole("button", { name: "Try again" })).toBeNull();
+      expect(screen.queryByRole("alert")).toBeNull();
+      expect(announced()).toEqual([head, ...lines]);
+      expect(calls(fetch, cards)).toHaveLength(1);
+      await expectNoAxeViolations();
+
+      await userEvent.keyboard("{Enter}");
+
+      expect(await screen.findByText("Confirmed. The inspection was requested.")).toBeVisible();
+      expect(within(shown).queryByText(head)).toBeNull();
+      expect(calls(fetch, "/pending-actions/a-1/confirm")).toHaveLength(2);
+    },
+  );
+
+  it("removes Confirm when the profile no longer allows it, and keeps Cancel", async () => {
+    openStored({
+      [cards]: { body: [card()] },
+      [confirmRoute]: problem(403, "permission.denied"),
+    });
+    const shown = await group();
+
+    button("Start inspection").focus();
+    await userEvent.keyboard("{Enter}");
+
+    const head = "Your profile no longer allows this action.";
+    const line = "Nothing was done. An administrator can change that in Settings › Profiles.";
+    await waitFor(() => expect(notice(head)).toHaveFocus());
+    expect(within(shown).getByText(line)).toBeVisible();
+    expect(within(shown).queryByText(again)).toBeNull();
+    expect(within(shown).queryByRole("button", { name: "Start inspection" })).toBeNull();
+    expect(within(shown).queryByRole("link")).toBeNull();
+    expect(announced()).toEqual([head, line]);
+    await expectNoAxeViolations();
+
+    await userEvent.tab();
+    expect(button("Cancel")).toHaveFocus();
+  });
+
+  it.each([
+    ["the network fails", offline],
+    ["the core answers 5xx", { status: 503 }],
+  ])("reads the cards first when %s, and shows what the core says", async (_, failure) => {
+    const fetch = openStored({
+      [cards]: [{ body: [card()] }, { body: [confirmed()] }],
+      [confirmRoute]: failure,
+    });
+    await group();
+
+    await userEvent.click(button("Start inspection"));
+
+    expect(await screen.findByText("Confirmed. The inspection was requested.")).toBeVisible();
+    expect(screen.queryByText("Couldn't reach Normetry.")).toBeNull();
+    expect(calls(fetch, cards)).toHaveLength(2);
+  });
+
+  it.each([
+    ["confirm", "Start inspection", confirmRoute],
+    ["cancel", "Cancel", cancelRoute],
+  ])(
+    "says it could not be reached when the read after a failed %s fails too",
+    async (_, name, route) => {
+      openStored({ [cards]: [{ body: [card()] }, offline], [route]: offline });
+      const shown = await group();
+      const pressed = button(name);
+
+      pressed.focus();
+      await userEvent.keyboard("{Enter}");
+
+      const head = "Couldn't reach Normetry.";
+      const line = "This may not have gone through. Check your connection and try again.";
+      expect(await within(shown).findByText(head)).toBeVisible();
+      expect(within(shown).getByText(line)).toBeVisible();
+      expect(within(shown).queryByText(again)).toBeNull();
+      expect(pressed).toHaveFocus();
+      expect(button("Cancel")).toBeVisible();
+      expect(button("Start inspection")).toBeVisible();
+      expect(within(shown).getByText("Bistro Lisboa")).toBeVisible();
+      expect(announced()).toEqual([head, line]);
+      await expectNoAxeViolations();
+    },
+  );
+
+  it.each([
+    ["pending_action.already_decided", cancelled, "Cancelled. Nothing was done."],
+    [
+      "pending_action.expired",
+      card({ status: "Expired", expiresAt: "2026-12-29T15:52:00" }),
+      "Expired. Nothing was done.",
+    ],
+  ])("shows the core's status, not an error, after %s", async (code, now, row) => {
+    openStored({
+      [cards]: [{ body: [card()] }, { body: [now] }],
+      [confirmRoute]: problem(409, code),
+    });
+    await group();
+
+    button("Start inspection").focus();
+    await userEvent.keyboard("{Enter}");
+
+    await waitFor(() => expect(notice(row)).toHaveFocus());
+    expect(screen.queryByText("Normetry refused this action.")).toBeNull();
+    expect(screen.queryByRole("button", { name: /Cancel|Start/ })).toBeNull();
+    expect(announced()).toHaveLength(1);
+  });
+
+  it("says the action is no longer available after a 404", async () => {
+    openStored({
+      [cards]: { body: [card()] },
+      [cancelRoute]: problem(404, "pending_action.not_found"),
+    });
+    const shown = await group();
+
+    await userEvent.click(button("Cancel"));
+
+    expect(await screen.findByText("This action is no longer available.")).toBeVisible();
+    expect(within(shown).getByText("Bistro Lisboa")).toBeVisible();
+    expect(within(shown).queryByRole("button")).toBeNull();
+    expect(announced()).toEqual(["This action is no longer available."]);
+  });
+
+  it("flips to expired once, at its expiry, and moves focus off the button", async () => {
+    const expiresAt = new Date(Date.now() + 700).toISOString();
+    openStored({ [cards]: { body: [card({ expiresAt })] } });
+    await group();
+
+    button("Start inspection").focus();
+
+    const row = "Expired. Nothing was done.";
+    await waitFor(() => expect(notice(row)).toHaveFocus(), { timeout: 3000 });
+    expect(screen.queryByRole("button", { name: /Cancel|Start/ })).toBeNull();
+    expect(announced()).toEqual([`“${title}” expired. Nothing was done.`]);
+    await expectNoAxeViolations();
+  });
+});
+
+describe("an action that could not be prepared", () => {
+  it("says so in its own words, and keeps the records line for a read", async () => {
+    openStored(
+      {},
+      {
+        parts: [
+          { type: "unavailable_data", tool: "start_inspection", title },
+          { type: "unavailable_data", tool: "list_establishments", title: "List establishments" },
+          { type: "not_allowed", tool: "start_inspection", title },
+        ],
+      },
+    );
+
+    expect(await screen.findByText(`“${title}” isn't available right now.`)).toBeVisible();
+    expect(
+      screen.getByText(
+        "The action couldn't be prepared. Nothing was done. Ask again in a few minutes.",
+      ),
+    ).toBeVisible();
+    expect(
+      screen.getByText("Your organization's records couldn't be read. Ask again in a few minutes."),
+    ).toBeVisible();
+    expect(screen.getByText(`Your profile doesn't allow “${title}”.`)).toBeVisible();
+    expect(screen.queryByRole("group", { name: /^Proposed action/ })).toBeNull();
+  });
+});

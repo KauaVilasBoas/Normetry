@@ -5,6 +5,7 @@ import {
   conversationPath,
   conversationsKey,
   establishmentConversationsPath,
+  pendingActionsKey,
   quotaKey,
   useConversation,
   type AnswerPart,
@@ -266,7 +267,7 @@ export function useAnswerStream({
   };
 
   /** The answer's parts into the turn as they arrive, each said; then how it ended. */
-  const streamIntoTurn = async (asking: Asking, response: Response) => {
+  const streamIntoTurn = async (asking: Asking, response: Response, id: string) => {
     update(asking, () => ({ status: "streaming" }));
     let shown = 0;
     const end = await streamAnswer(response, (part, language) => {
@@ -278,6 +279,10 @@ export function useAnswerStream({
       }));
       // A Portuguese claim in the English interface is read with a Portuguese voice.
       if (part.type === partTypes.claim) announce(part.text, language);
+      // A card says nothing until the core's copy of it arrives: the conversation's cards are read
+      // again (the card itself reads them when it is the first).
+      else if (part.type === partTypes.proposal)
+        void queryClient.invalidateQueries({ queryKey: pendingActionsKey(id) });
       else partAnnouncement(part).forEach((line) => announce(line));
     });
     if (asking.signal.aborted) return;
@@ -298,7 +303,7 @@ export function useAnswerStream({
       const id = savedId ?? (await createConversation(asking));
       if (id === undefined) return;
       const response = await postQuestion(asking, id);
-      if (!(await handleRefusedPost(asking, response))) await streamIntoTurn(asking, response);
+      if (!(await handleRefusedPost(asking, response))) await streamIntoTurn(asking, response, id);
     } catch {
       // The request failed (a 401 after renewal also lands here, as the session-expired flow
       // takes over the screen).

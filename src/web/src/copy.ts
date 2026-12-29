@@ -378,6 +378,56 @@ export const copy = {
     recordsUnavailableTitle: "“{title}” isn't available right now.",
     recordsUnavailableBody:
       "Your organization's records couldn't be read. Ask again in a few minutes.",
+    /** The same notice for a tool that proposes an action: nothing was read. */
+    actionUnavailableBody:
+      "The action couldn't be prepared. Nothing was done. Ask again in a few minutes.",
+    /**
+     * The confirmation card (`docs/design/chat-confirmation-card.md` §4): an action the assistant
+     * proposed, which only the user's own Confirm runs.
+     */
+    proposal: {
+      label: "Proposed action",
+      untitled: "Action",
+      sentence:
+        "Nothing has been done yet. If you confirm, Normetry does this in your name and records it in the audit trail.",
+      confirm: "Confirm",
+      confirming: "Confirming…",
+      /** Confirm and its working label by the core's action code; any other uses the two above. */
+      verbs: {
+        start_inspection: { confirm: "Start inspection", working: "Starting…" },
+      } as Record<string, { confirm: string; working: string }>,
+      cancel: "Cancel",
+      cancelling: "Cancelling…",
+      expires: "You can confirm until {when}.",
+      checking: "Checking the current status…",
+      confirmed: "Confirmed.",
+      confirmedInspection: "Confirmed. The inspection was requested.",
+      confirmedAt: "You confirmed this on {when}.",
+      viewInspection: "View inspection",
+      otherEstablishment:
+        "It belongs to another establishment. Switch to it to open the inspection.",
+      cancelled: "Cancelled. Nothing was done.",
+      cancelledAt: "You cancelled this on {when}.",
+      expired: "Expired. Nothing was done.",
+      expiredAt: "It wasn't confirmed by {when}. Ask again if you still want it.",
+      gone: "This action is no longer available.",
+      goneBody: "Nothing was done.",
+      unknown: "Couldn't load this action's current status.",
+      unknownBody: "Check your connection and try again.",
+      tryAgain: "Try again",
+      /** Notes on a pending card after a refused confirm; `confirmAgain` closes each refusal. */
+      confirmAgain: "Nothing was done. You can confirm again until {when}.",
+      noDocumentsTitle: "This establishment has no indexed documents yet.",
+      refusedTitle: "Normetry refused this action.",
+      deniedTitle: "Your profile no longer allows this action.",
+      deniedBody: "Nothing was done. An administrator can change that in Settings › Profiles.",
+      unreachableTitle: "Couldn't reach Normetry.",
+      unreachableBody: "This may not have gone through. Check your connection and try again.",
+      /** What the live region says. */
+      arrived:
+        "Proposed action: {title}. Nothing has been done yet. Confirm or cancel it in the conversation.",
+      expiredAnnounce: "“{title}” expired. Nothing was done.",
+    },
   },
   quota: {
     remaining: "{remaining} of {limit} messages left today",
