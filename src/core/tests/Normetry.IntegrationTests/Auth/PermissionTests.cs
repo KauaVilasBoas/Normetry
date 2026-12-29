@@ -85,6 +85,7 @@ public sealed class PermissionTests
             { "GET", "/users", Permissions.Profiles.Read },
             { "PUT", "/users/{id}/profiles/{id}", Permissions.Profiles.Manage },
             { "DELETE", "/users/{id}/profiles/{id}", Permissions.Profiles.Manage },
+            { "GET", "/audit-events", Permissions.Audit.Read },
         };
 
     [Theory]
