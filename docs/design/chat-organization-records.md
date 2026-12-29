@@ -1,6 +1,5 @@
 # Spec: Organization records in the chat (#275)
 
-Proposed file: `C:\Projetos\Normetry\docs\design\chat-organization-records.md`. It follows the structure of `chat-document-citations.md`: intro, numbered sections, copy table. Nothing was changed in the repo.
 
 Ask the Regulation can show the organization's own records next to its cited answers. An answer is an ordered list of parts: `claim` (unchanged), `data`, `not_allowed` and `unavailable_data`. The three new parts are drawn by the product from structured data and fixed copy, never from model prose. Records are facts about the organization and never a rule, so users must be able to tell them from the regulation by sight and with a screen reader. Everything below adds to DESIGN.md §5 (Chat, Inline notice, Table); what is not mentioned stays as it is there.
 
@@ -189,14 +188,14 @@ Both use the existing Inline notice (`Notice` in `ui/feedback.tsx`): `--bg-inset
 
 Reused unchanged: `chat.checking`, `chat.answerComplete`, `chat.assistant`, `copy.establishmentTypes`, `copy.jurisdictions`.
 
-## 11. Proposals and open points (need the user's approval)
+## 11. Decisions and open points
 
 1. **DESIGN.md:**
    - Add a "Record block" row to §5 (the frame in §2).
    - Extend the "Chat" row: the bubble holds parts in order, 12px between claims and 16px around blocks and notices.
    - Add to §6: record blocks appear whole.
    - Link this file from the Ask the Regulation row in §8.
-2. **Contract:** `C:\Projetos\Normetry\src\shared\contracts\chat-api.md` does not define the parts yet; its stream table has only `claim`, `done`, `refusal` and `unavailable`. The event names, the stored message shape and the part types have to land there and in `api/contract.ts` in the same PR. This spec assumes the shapes in the issue.
+2. **Contract:** the events, the stored message's `parts` and the part types are in `src/shared/contracts/chat-api.md` and `src/web/src/api/contract.ts`.
 3. **No `readAt` on the `data` part (decided):** the part does not carry a read time. The web uses the message's `createdAt` and, live, the browser clock (§7).
 4. **`title` language (decided for now):** the web shows `title` as sent, for known and unknown tools alike. A per-tool label in `copy.ts` (as `copy.permissions["mcp.list_establishments"].label` already is) is a question for the PT switch, not for #275.
 5. **Pending line:** "Checking {regulation}…" also shows before an answer that turns out to be only records. A neutral line or a `tool_started { tool, title }` event ("Reading {title}…") is worth adding only if a tool gets slow enough to notice.
@@ -204,7 +203,7 @@ Reused unchanged: `chat.checking`, `chat.answerComplete`, `chat.assistant`, `cop
    - rows as links, or a "current establishment" marker;
    - a link to Settings › Profiles in the `not_allowed` notice;
    - sorting or filtering inside a block.
-7. **For the `tenant-isolation-reviewer`, not design:** whether a stored `data` part is still returned to a caller whose profile no longer allows the tool. `chat-api.md` already drops stored document claims for callers without `documents.read`.
+7. **Stored parts and permissions:** a stored `data` part is returned as stored to the user it was shown to, also after their profile changed (ADR 018).
 
 ## 12. Review checklist (against the built screen)
 
