@@ -5,6 +5,7 @@ using Normetry.Api.Auth;
 using Normetry.Api.RateLimiting;
 using Normetry.Application.PendingActions;
 using Normetry.Application.PendingActions.CancelPendingAction;
+using Normetry.Application.PendingActions.GetPendingAction;
 using Normetry.Application.PendingActions.ListPendingActions;
 using Normetry.BuildingBlocks.Cqrs;
 using Normetry.BuildingBlocks.Results;
@@ -71,12 +72,18 @@ public sealed class PendingActionsController(
 
     /// <summary>
     /// Turns the proposal down; nothing runs. 409 <c>pending_action.already_decided</c> or
-    /// <c>pending_action.expired</c>.
+    /// <c>pending_action.expired</c>. Like a confirmation, it reads the action first: an id the
+    /// caller cannot see is a 404 before any command, so it leaves no audit row.
     /// </summary>
     [HttpPost("{id:guid}/cancel")]
     [HasPermission(Permissions.Chat.Ask)]
     public async Task<IActionResult> Cancel(Guid id, CancellationToken cancellationToken)
     {
+        var found = await dispatcher.QueryAsync(new GetPendingActionQuery(id), cancellationToken);
+        if (!found.IsSuccess)
+        {
+            return found.ToActionResult();
+        }
         var result = await dispatcher.SendAsync(
             new CancelPendingActionCommand(id),
             cancellationToken
