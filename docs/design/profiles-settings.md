@@ -110,7 +110,7 @@ The breakpoint is `md`, 768px, the same as `media.list` in chat. Main scrolls, u
 - **Selecting a profile** navigates to `/settings/profiles/:id` and moves focus to the editor `h2`. Profiles are sorted Owner, Manager, Auditor, then custom profiles A–Z. Users are sorted by name A–Z. A user with no name shows their email instead, as the account menu does.
 - **Editing permissions** changes a local draft. Save sends the whole set in one request.
   - Save is `aria-disabled`, still focusable, when the draft matches the saved set or a save is running.
-  - Switching profile or leaving the page discards the draft without a prompt. There are at most 8 checkboxes, so redoing them is cheap.
+  - Switching profile or leaving the page discards the draft without a prompt. There are only a dozen or so checkboxes, so redoing them is cheap.
 - **Owner** shows the Owner note and the read-only rows, all granted (from `grantsAll`, whatever the `permissions` array lists). It has no Rename, no Delete and no footer.
 - **Manager and Auditor** have editable checkboxes but no Rename and no Delete (see §9).
 - **Without `profiles.manage`** every profile is read-only. "New profile", the Profiles menu buttons and the footer are all hidden.
@@ -201,6 +201,8 @@ The breakpoint is `md`, 768px, the same as `media.list` in chat. Main scrolls, u
 | | `profiles.manage` | Manage profiles | Create, change and delete profiles, and give them to people. |
 | Audit trail | `audit.read` | View the audit trail | See who changed what in the organization, and when. |
 | AI agents | `mcp.list_establishments` | List establishments | Lets the agent see the organization's establishments. |
+
+The Simulated Inspection group (`inspection-screen.md` §7) sits between Documents and Ask the Regulation.
 
 **Name dialog**
 - Titles: "New profile" / "Rename profile".
