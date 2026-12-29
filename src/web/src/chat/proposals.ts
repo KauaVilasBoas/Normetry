@@ -201,9 +201,14 @@ export function useProposal({
   const [denied, setDenied] = useState(false);
   const [gone, setGone] = useState(false);
   const [now, setNow] = useState(Date.now);
+  // The core's answer to this card's own Confirm or Cancel. A decision is final there, so a read
+  // that still says Pending was served before it (one in flight for a new card, say) and loses.
+  const [decided, setDecided] = useState<PendingAction>();
 
   const failed = queryFailed(query);
-  const action = query.data?.map(toPendingAction).find((item) => item?.id === part.id) ?? undefined;
+  const read = query.data?.map(toPendingAction).find((item) => item?.id === part.id) ?? undefined;
+  const action =
+    decided && (!read || read.status === pendingActionStatuses.pending) ? decided : read;
   let state: ProposalState;
   if (failed) state = "unknown";
   else if (gone) state = "gone";
@@ -296,11 +301,8 @@ export function useProposal({
     // A note is about the press before this one.
     setNote(undefined);
     if (result.ok) {
-      const decided = toPendingAction(await result.response.json().catch(() => null));
-      if (decided?.id === part.id)
-        queryClient.setQueryData<unknown[]>(key, (cards) =>
-          cards?.map((card) => (toPendingAction(card)?.id === part.id ? decided : card)),
-        );
+      const answer = toPendingAction(await result.response.json().catch(() => null));
+      if (answer?.id === part.id) setDecided(answer);
       else await reread();
     } else await refused(result);
     inFlight.current = false;

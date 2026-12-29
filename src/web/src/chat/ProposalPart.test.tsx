@@ -509,6 +509,39 @@ describe("confirming and cancelling", () => {
     expect(shown).toHaveAttribute("aria-busy", "false");
   });
 
+  it("stays confirmed when a read served before the confirm lands after it", async () => {
+    let answerRead!: (response: Response) => void;
+    openStored({
+      [cards]: [
+        { body: [card()] },
+        () => new Promise<Response>((resolve) => (answerRead = resolve)),
+      ],
+      [confirmRoute]: { body: confirmed() },
+      "POST /ai/establishments/e-lisboa/conversations/c-1/messages": () => {
+        const stream = sseResponse();
+        stream.send("proposal", { ...part, id: "a-2" });
+        stream.send("done", {});
+        return Promise.resolve(stream.response);
+      },
+    });
+    await group();
+    // A second card arrives: the cards are read again, and that read is still on its way.
+    await userEvent.type(screen.getByRole("textbox", { name: "Your question" }), "Again{Enter}");
+    await waitFor(() => expect(answerRead).toBeDefined());
+
+    await userEvent.click(button("Start inspection"));
+    const done = "Confirmed. The inspection was requested.";
+    expect(await screen.findByText(done)).toBeVisible();
+    // The core served the read before the confirm committed: the first card is still Pending in it.
+    answerRead(new Response(JSON.stringify([card(), card({ id: "a-2", title: "Second card" })])));
+
+    const second = await group("Second card");
+    expect(within(second).getByRole("button", { name: "Start inspection" })).toBeVisible();
+    expect(screen.getByText(done)).toBeVisible();
+    expect(screen.getAllByRole("button", { name: "Start inspection" })).toHaveLength(1);
+    expect(screen.getAllByRole("button", { name: "Cancel" })).toHaveLength(1);
+  });
+
   it("cancels, and focus lands on the status row", async () => {
     let answer!: (response: Response) => void;
     const fetch = openStored({
