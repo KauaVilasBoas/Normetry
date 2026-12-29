@@ -1,4 +1,7 @@
+using Normetry.Application.Auditing;
 using Normetry.BuildingBlocks.Cqrs;
+using Normetry.BuildingBlocks.Results;
+using Normetry.Domain.Auditing;
 
 namespace Normetry.Application.Inspections.StartInspection;
 
@@ -10,4 +13,11 @@ namespace Normetry.Application.Inspections.StartInspection;
 /// <see cref="InspectionsOptions.MaxInFlightPerTenant"/> in flight across its establishments.
 /// </summary>
 public sealed record StartInspectionCommand(Guid EstablishmentId)
-    : ICommand<StartedInspectionResponse>;
+    : ICommand<StartedInspectionResponse>,
+        IAuditedCommand
+{
+    public AuditTarget? Target => new(AuditTargetKinds.Inspection);
+
+    Guid? IAuditedCommand.CreatedId(Result result) =>
+        ((Result<StartedInspectionResponse>)result).Value.Id;
+}

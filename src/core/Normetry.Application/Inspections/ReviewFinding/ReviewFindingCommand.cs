@@ -1,4 +1,6 @@
+using Normetry.Application.Auditing;
 using Normetry.BuildingBlocks.Cqrs;
+using Normetry.Domain.Auditing;
 using Normetry.Domain.Inspections;
 
 namespace Normetry.Application.Inspections.ReviewFinding;
@@ -21,8 +23,10 @@ public sealed record ReviewFindingCommand(
     string? Rationale = null,
     string? ActionText = null,
     DateOnly? DueOn = null
-) : ICommand<FindingResponse>
+) : ICommand<FindingResponse>, IAuditedCommand
 {
+    public AuditTarget? Target => new(AuditTargetKinds.Finding, FindingId);
+
     /// <summary>The fields an <see cref="ReviewDecision.Edit"/> changes.</summary>
     public FindingEdit ToEdit() => new(Verdict, Severity, Rationale, ActionText, DueOn);
 }

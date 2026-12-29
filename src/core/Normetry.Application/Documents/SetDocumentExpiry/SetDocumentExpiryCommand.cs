@@ -1,4 +1,6 @@
+using Normetry.Application.Auditing;
 using Normetry.BuildingBlocks.Cqrs;
+using Normetry.Domain.Auditing;
 
 namespace Normetry.Application.Documents.SetDocumentExpiry;
 
@@ -10,4 +12,7 @@ public sealed record SetDocumentExpiryCommand(
     Guid EstablishmentId,
     Guid DocumentId,
     DateOnly? ExpiresOn
-) : ICommand;
+) : ICommand, IAuditedCommand
+{
+    public AuditTarget? Target => new(AuditTargetKinds.Document, DocumentId);
+}
