@@ -268,6 +268,10 @@ public sealed class McpConfigurationTests(ApiFactory factory) : IClassFixture<Ap
     [InlineData("GET", "/me")]
     [InlineData("GET", "/establishments")]
     [InlineData("GET", "/chat/quota")]
+    // What confirms a proposal: the chat's own credential must never reach it (ADR 018).
+    [InlineData("GET", "/pending-actions?conversationId=11111111-1111-4111-8111-111111111111")]
+    [InlineData("POST", "/pending-actions/11111111-1111-4111-8111-111111111111/confirm")]
+    [InlineData("POST", "/pending-actions/11111111-1111-4111-8111-111111111111/cancel")]
     [InlineData("GET", "/ai/conversations")]
     [InlineData("POST", "/ai/establishments/11111111-1111-4111-8111-111111111111/conversations")]
     [InlineData("POST", "/hubs/documents/negotiate?negotiateVersion=1")]
@@ -367,6 +371,7 @@ public sealed class McpConfigurationTests(ApiFactory factory) : IClassFixture<Ap
             registered
         );
         Assert.Contains("list_establishments", registered);
+        Assert.Contains("start_inspection", registered);
         // The one exception, by name: the catalog tool, which needs the scope only.
         var catalog = Assert.Single(tools, tool =>
             tool.GetCustomAttribute<McpServerToolAttribute>()!.Name == CapabilityTools.Name

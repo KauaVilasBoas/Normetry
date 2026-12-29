@@ -9,6 +9,7 @@ using Normetry.Application.Documents;
 using Normetry.Application.Establishments;
 using Normetry.Application.Identity;
 using Normetry.Application.Inspections;
+using Normetry.Application.PendingActions;
 using Normetry.Application.Tenancy;
 using Normetry.Application.Usage;
 using Normetry.BuildingBlocks.Cqrs;
@@ -82,11 +83,21 @@ public static class DependencyInjection
         services.AddScoped(typeof(IPipelineBehavior<,>), typeof(TransactionBehavior<,>));
         services.AddScoped<AfterCommit>();
         // The audit trail (ADR 017): the behavior writes a row per audited command, and the
-        // scope's origin says through which channel it came. One instance behind both types, so
-        // what a chat confirmation sets (#277) is what the row reads.
+        // scope's origin says through which channel it came. One instance behind the three
+        // types, so what a step of a chat proposal sets is what the row reads.
         services.AddScoped<CommandAudit>();
         services.AddScoped<AuditOrigin>();
         services.AddScoped<IAuditOrigin>(provider => provider.GetRequiredService<AuditOrigin>());
+        services.AddScoped<IChatAuditOrigin>(provider =>
+            provider.GetRequiredService<AuditOrigin>()
+        );
+        // The confirmation of a chat proposal (ADR 018) runs inside the confirmed command's own
+        // transaction, so it is registered after the transaction behavior.
+        services.AddScoped<PendingConfirmation>();
+        services.AddScoped<IPendingConfirmation>(provider =>
+            provider.GetRequiredService<PendingConfirmation>()
+        );
+        services.AddScoped(typeof(IPipelineBehavior<,>), typeof(ConfirmationBehavior<,>));
     }
 
     /// <summary>
@@ -132,6 +143,7 @@ public static class DependencyInjection
         services.AddScoped<IDocumentRepository, DocumentRepository>();
         services.AddScoped<IInspectionRepository, InspectionRepository>();
         services.AddScoped<IAuditEventRepository, AuditEventRepository>();
+        services.AddScoped<IPendingActionRepository, PendingActionRepository>();
     }
 
     private static void AddDocumentBlobStore(

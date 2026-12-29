@@ -73,6 +73,9 @@ public sealed class PermissionTests
                 Permissions.Inspections.Review
             },
             { "GET", "/chat/quota", Permissions.Chat.Ask },
+            { "GET", "/pending-actions?conversationId={id}", Permissions.Chat.Ask },
+            { "POST", "/pending-actions/{id}/confirm", Permissions.Chat.Ask },
+            { "POST", "/pending-actions/{id}/cancel", Permissions.Chat.Ask },
             { "GET", "/ai/conversations", Permissions.Chat.Ask },
             { "POST", "/ai/establishments/{id}/conversations/c1/messages", Permissions.Chat.Ask },
             { "GET", "/permissions", Permissions.Profiles.Read },

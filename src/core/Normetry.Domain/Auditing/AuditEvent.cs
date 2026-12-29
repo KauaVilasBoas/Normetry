@@ -69,13 +69,13 @@ public sealed class AuditEvent
     /// <summary>Only for <see cref="AuditChannels.Chat"/>.</summary>
     public Guid? ConversationId { get; private set; }
 
-    /// <summary>The confirmed proposal. Only for <see cref="AuditChannels.Chat"/>.</summary>
+    /// <summary>The chat's proposal. Only for <see cref="AuditChannels.Chat"/>.</summary>
     public Guid? PendingActionId { get; private set; }
 
     /// <summary>
     /// A new event with an id generated here (UUIDv7). <paramref name="outcome"/> is
     /// <see cref="Succeeded"/>, an error code or <see cref="Unexpected"/>. The channel is chat
-    /// exactly when <paramref name="chat"/> names the conversation and the confirmed proposal.
+    /// exactly when <paramref name="chat"/> names the conversation and the proposal.
     /// </summary>
     public static AuditEvent Record(
         Guid tenantId,
@@ -113,7 +113,7 @@ public static class AuditChannels
 {
     public const string Ui = "ui";
 
-    /// <summary>A proposal the user confirmed inside the chat (#277).</summary>
+    /// <summary>A proposal of the chat: made, cancelled, or confirmed by the user (#277).</summary>
     public const string Chat = "chat";
 
     public static readonly IReadOnlySet<string> All = new HashSet<string> { Ui, Chat };
@@ -130,6 +130,9 @@ public static class AuditTargetKinds
     public const string Finding = "finding";
     public const string ActionItem = "action_item";
 
+    /// <summary>An action the chat proposed (#277).</summary>
+    public const string PendingAction = "pending_action";
+
     public static readonly IReadOnlySet<string> All = new HashSet<string>
     {
         Document,
@@ -139,5 +142,6 @@ public static class AuditTargetKinds
         Inspection,
         Finding,
         ActionItem,
+        PendingAction,
     };
 }

@@ -39,6 +39,7 @@ public sealed class McpServerTests : IAsyncDisposable
     public const string Path = "/mcp";
     public const string Scope = "mcp:tools";
     private const string ListEstablishments = "list_establishments";
+    private const string StartInspection = "start_inspection";
     private const string Describe = "describe_capabilities";
     private const string Marker = "Zephyrine Quolmsby";
 
@@ -381,7 +382,8 @@ public sealed class McpServerTests : IAsyncDisposable
             (Token(target.Tenant, target.Owner), [.. AllTools().Except([Describe])]),
             (Token(Guid.Parse(ApiFactory.TenantA), ApiFactory.BistroManager), []),
             (Token(target.Tenant, dataOnly), []),
-            (Token(target.Tenant, mcpOnly), [.. ProbeTools.Names]),
+            // The write tool needs inspections.run, not establishments.read.
+            (Token(target.Tenant, mcpOnly), [.. ProbeTools.Names, StartInspection]),
             (Token(target.Tenant, Guid.NewGuid().ToString()), []),
         ];
         var registered = api
@@ -436,6 +438,17 @@ public sealed class McpServerTests : IAsyncDisposable
         var list = registered.Single(tool => tool.ProtocolTool.Name == ListEstablishments);
         Assert.Equal("List establishments", list.ProtocolTool.Title);
         Assert.True(list.ProtocolTool.Annotations!.ReadOnlyHint);
+        // The chat tells a tool that proposes from one that reads by this.
+        var start = registered.Single(tool => tool.ProtocolTool.Name == StartInspection);
+        Assert.False(start.ProtocolTool.Annotations!.ReadOnlyHint);
+        await using var owner = await ConnectAsync(api, callers[0].Token);
+        Assert.False(
+            (await CapabilitiesAsync(owner))
+                .EnumerateArray()
+                .Single(item => item.GetProperty("name").GetString() == StartInspection)
+                .GetProperty("readOnly")
+                .GetBoolean()
+        );
     }
 
     [Fact]

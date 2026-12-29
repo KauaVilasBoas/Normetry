@@ -36,6 +36,13 @@ internal static class ClaimsPrincipalExtensions
     public static bool TryGetEstablishmentId(this ClaimsPrincipal user, out Guid establishmentId) =>
         user.TryGetId(JwtClaimNames.EstablishmentId, out establishmentId);
 
+    /// <summary>
+    /// Exactly one <c>conversation_id</c> claim holding a non-empty UUID. Only a delegated token
+    /// carries one. It names where a proposal belongs and is never authorization.
+    /// </summary>
+    public static bool TryGetConversationId(this ClaimsPrincipal user, out Guid conversationId) =>
+        user.TryGetId(JwtClaimNames.ConversationId, out conversationId);
+
     private static bool TryGetId(this ClaimsPrincipal user, string claim, out Guid id)
     {
         id = Guid.Empty;
