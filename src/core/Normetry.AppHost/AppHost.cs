@@ -51,6 +51,11 @@ var api = builder.AddCoreApi(
     blobs,
     coreMigrate
 );
+
+// The chat calls the core's MCP server (/mcp) with the delegated token of each message (ADR 018).
+// The API already references the AI service, so this is only the address: the AI service does
+// not wait for the API, and answers without tools until it is up.
+ai.WithEnvironment("NORMETRY_CORE_URL", api.GetEndpoint("http"));
 builder.AddWebApp(api, keycloak);
 
 builder.Build().Run();
