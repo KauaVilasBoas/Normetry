@@ -1,5 +1,6 @@
 import {
   ChevronRight,
+  Database,
   Pill,
   Stethoscope,
   Store,
@@ -8,6 +9,7 @@ import {
 } from "lucide-react";
 import type { ReactNode } from "react";
 import { Link } from "react-router";
+import { useOverflows } from "./focus";
 
 /** A table header cell (DESIGN.md Table, on the inset header row). */
 export const th = "h-9 px-3 text-left text-caption font-medium text-text-muted";
@@ -27,7 +29,8 @@ const typeIcons: Record<string, typeof Store | undefined> = {
 
 /** Establishment type icon (decorative); unknown types get a generic store. */
 export function TypeIcon({ type, className }: { type: string; className: string }) {
-  const Icon = typeIcons[type] ?? Store;
+  // Own entries only: a type is the server's text, and `constructor` is not an icon.
+  const Icon = (Object.hasOwn(typeIcons, type) ? typeIcons[type] : undefined) ?? Store;
   return <Icon aria-hidden="true" className={className} />;
 }
 
@@ -42,7 +45,76 @@ export function IconTile({ Icon }: { Icon: LucideIcon }) {
 
 /** 28px tile with the establishment type icon. */
 export function TypeTile({ type }: { type: string }) {
-  return <IconTile Icon={typeIcons[type] ?? Store} />;
+  return (
+    <IconTile Icon={(Object.hasOwn(typeIcons, type) ? typeIcons[type] : undefined) ?? Store} />
+  );
+}
+
+/**
+ * Records shown inside a surface, apart from its prose (DESIGN.md Record block): an inset panel
+ * with a `label` that says what kind of thing this is, a `title`, an optional `count`, the body in
+ * a scroller at most 320px tall and an optional `footer`. A group named by the label and the
+ * title (`titleId`, which a table inside can be named by too) and described by the footer. The
+ * scroller takes a tab stop only when it overflows. `fade`: it fades in.
+ */
+export function RecordBlock({
+  titleId,
+  label,
+  title,
+  count,
+  footer,
+  fade = false,
+  children,
+}: {
+  titleId: string;
+  label: string;
+  title: string;
+  count?: string;
+  footer?: string;
+  fade?: boolean;
+  children: ReactNode;
+}) {
+  const { scroller, overflows } = useOverflows<HTMLDivElement>();
+  const labelId = `${titleId}-label`;
+  const footerId = `${titleId}-footer`;
+  return (
+    <div
+      role="group"
+      aria-labelledby={`${labelId} ${titleId}`}
+      aria-describedby={footer === undefined ? undefined : footerId}
+      className={`rounded-sm bg-inset pb-3 ${fade ? "motion-safe:animate-fade-in" : ""}`}
+    >
+      <div className="flex gap-2 px-3 pt-3 pb-2">
+        <Database aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-text-secondary" />
+        <div className="min-w-0 flex-1">
+          <p id={labelId} className="text-caption font-medium text-text-secondary">
+            {label}
+          </p>
+          <div className="flex flex-wrap items-baseline justify-between gap-x-3">
+            <p id={titleId} className="min-w-0 text-body font-semibold wrap-break-word">
+              {title}
+            </p>
+            {count !== undefined && (
+              <p className="text-small text-text-secondary tabular-nums">{count}</p>
+            )}
+          </div>
+        </div>
+      </div>
+      <div
+        ref={scroller}
+        // The scroller clips a ring drawn outside it.
+        tabIndex={overflows ? 0 : undefined}
+        className="max-h-80 overflow-auto focus-visible:-outline-offset-2"
+      >
+        {children}
+      </div>
+      {footer !== undefined && (
+        <p id={footerId} className="px-3 pt-2 text-caption text-text-secondary tabular-nums">
+          {footer}
+        </p>
+      )}
+    </div>
+  );
 }
 
 /**
