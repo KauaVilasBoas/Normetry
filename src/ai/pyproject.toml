@@ -11,7 +11,9 @@ dependencies = [
     "anyio>=4.16.0",
     "azure-storage-blob>=12.31.1",
     "fastapi>=0.162.5",
+    "httpx2>=2.16.2",
     "langgraph>=1.2.22",
+    "mcp>=2.4.1",
     "opentelemetry-exporter-otlp-proto-grpc>=1.45.2",
     "opentelemetry-instrumentation-fastapi>=0.66b2",
     "opentelemetry-sdk>=1.45.2",
@@ -66,7 +68,6 @@ markers = [
 [dependency-groups]
 dev = [
     "fpdf2==2.9.0",
-    "httpx2>=2.16.0",
     "jsonschema>=4.26.0",
     "pytest>=9.2.0",
     "ruff>=0.17.4",
