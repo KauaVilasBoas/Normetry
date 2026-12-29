@@ -4,6 +4,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Hosting.Internal;
 using Normetry.Infrastructure.Persistence;
+using Normetry.IntegrationTests.Auditing;
 using Normetry.IntegrationTests.Database;
 using Xunit;
 
@@ -200,6 +201,36 @@ public sealed class DemoDocumentSeedTests : IDisposable
         );
 
         Assert.Empty(production.Services.GetServices<IHostedService>().OfType<DemoDocumentSeed>());
+    }
+
+    /// <summary>The seed's uploads are audited like a person's (ADR 017), as the demo Owner.</summary>
+    [Fact]
+    public async Task The_seeds_uploads_are_audited_in_the_seeded_tenant_as_its_demo_Owner()
+    {
+        var sub = Guid.NewGuid().ToString();
+        var tenant = await TestTenants.CreateAsync(db, owners: sub);
+        var other = await TestTenants.CreateAsync(db, owners: sub);
+        await TestTenants.CreateEstablishmentAsync(db, tenant); // named Kitchen
+        Directory.CreateDirectory(Documents);
+        await WriteAsync("license.txt", "Operating license.");
+        await WriteLicenseManifestAsync("");
+
+        Assert.Equal(
+            1,
+            await NewSeed().SeedAsync(folder.FullName, [new(tenant, "Kitchen", sub)], Ct)
+        );
+
+        var row = Assert.Single(await AuditRows.OfAsync(db, tenant));
+        Assert.Equal(
+            (tenant, sub, "UploadDocument", "succeeded", "ui", "document"),
+            (row.TenantId, row.ActorSub, row.Action, row.Outcome, row.Channel, row.TargetKind)
+        );
+        await using var session = await Session.BeginAsync(db.ConnectionString("app_core"), tenant);
+        Assert.Equal(
+            row.TargetId,
+            await session.ScalarAsync<Guid>("SELECT id FROM core.documents")
+        );
+        Assert.Empty(await AuditRows.OfAsync(db, other));
     }
 
     private DemoDocumentSeed NewSeed() =>

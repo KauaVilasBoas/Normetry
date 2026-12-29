@@ -304,6 +304,27 @@ public sealed class AuditEventEndpointTests
         Assert.Equal([inA], crossed.Items.Select(item => item.Id));
     }
 
+    [Fact]
+    public async Task A_forged_cursor_or_another_tenants_user_opens_nothing_of_that_tenant()
+    {
+        var (tenantA, clientA) = await ReaderAsync();
+        var (tenantB, _) = await ReaderAsync();
+        var inA = await AddAsync(tenantA, Noon);
+        await AddAsync(tenantB, Noon.AddMinutes(1), Bruno);
+        // Not from any page: a time after every row and an id nobody has.
+        var forged = new Normetry.Application.Auditing.AuditCursor(
+            Noon.AddYears(50),
+            Guid.NewGuid()
+        ).Encode();
+
+        var behindForged = await PageAsync(clientA, $"?before={forged}");
+        var ofTheOtherTenantsUser = await PageAsync(clientA, "?userId=bruno");
+
+        Assert.Equal([inA], behindForged.Items.Select(item => item.Id));
+        Assert.Empty(ofTheOtherTenantsUser.Items);
+        Assert.Null(ofTheOtherTenantsUser.Next);
+    }
+
     /// <summary>The system profiles as the seed makes them: Owner reads the trail, Manager and Auditor do not.</summary>
     [Theory]
     [InlineData(ApiFactory.TenantA, ApiFactory.BistroOwner, HttpStatusCode.OK)]
