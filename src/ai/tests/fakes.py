@@ -1,17 +1,25 @@
-"""Offline stand-ins for the blob container, the embedding model, the re-ranker, the broker and
-the inspection judge, and builders of the chunks retrieval returns."""
+"""Offline stand-ins for the blob container, the embedding model, the re-ranker, the broker, the
+inspection judge, the chat's planner and the core's MCP server, and builders of the chunks
+retrieval returns."""
 
 import hashlib
+import json
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import AsyncIterator, Callable, Sequence
+from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from types import SimpleNamespace
 from typing import Any
 from uuid import UUID, uuid4
 from xml.sax.saxutils import unescape
 
+import httpx2
 from azure.core.exceptions import ResourceNotFoundError
+from mcp import Client
+from mcp.server.mcpserver import MCPServer
 
+from normetry_ai.conversations import tools
+from normetry_ai.llm.claude import ModelUnavailable
 from normetry_ai.llm.usage import Usage
 from normetry_ai.messaging.contracts import Envelope
 from normetry_ai.retrieval.models import RetrievedChunk, SourceType
@@ -205,3 +213,132 @@ class EchoJudge:
         }
         usage = Usage(model="claude-haiku-5-5", input_tokens=len(user) // 4, output_tokens=200)
         return reply, usage
+
+
+PLANNED = Usage(model="claude-haiku-5-5", input_tokens=400, output_tokens=30)
+
+
+class FakePlanner:
+    """A PlannerModel that picks the given (tool name, arguments) whatever it is asked, or fails;
+    `calls` holds each call's system prompt, user message and tools."""
+
+    def __init__(self, *picks: tuple[str, dict[str, Any]], fail: bool = False) -> None:
+        self.picks, self.fail = list(picks), fail
+        self.calls: list[tuple[str, str, list[dict[str, Any]]]] = []
+
+    async def pick(
+        self, system: str, user: str, tools: list[dict[str, Any]]
+    ) -> tuple[list[tuple[str, dict[str, Any]]], Usage]:
+        self.calls.append((system, user, tools))
+        if self.fail:
+            raise ModelUnavailable("overloaded")
+        return self.picks, PLANNED
+
+
+ESTABLISHMENTS = [
+    {"id": "2b9c1d4e-5f6a-4b7c-8d9e-0f1a2b3c4d5e", "name": "Bakery Austin", "jurisdiction": "US"}
+]
+
+
+# What the gateway would mint for one chat message. Opaque to the AI service.
+DELEGATED_TOKEN = "delegated-token-of-the-test"
+
+
+class FakeCore:
+    """The core's MCP server at /mcp (stateless streamable HTTP), served in process by the MCP
+    SDK's own server, so `tools.connect` and the real protocol run against it.
+
+    `results` maps each tool the caller may use to the text it returns, or to a function (its
+    signature is the tool's input schema); `denied` names the tools that exist and the caller's
+    profile does not allow, which only `describe_capabilities` shows. A request without the
+    expected bearer token gets 401, and `down` refuses every connection. `requests` holds every
+    HTTP request made, `calls` the (name, arguments) of every tool call but the catalog's.
+    """
+
+    def __init__(
+        self,
+        results: dict[str, str | Callable[..., Any]] | None = None,
+        *,
+        denied: Sequence[str] = ("latest_findings",),
+        token: str = DELEGATED_TOKEN,
+        capabilities: str | None = None,
+        down: bool = False,
+        timeout_seconds: float = 5,
+    ) -> None:
+        self.results = (
+            {"list_establishments": json.dumps(ESTABLISHMENTS)} if results is None else results
+        )
+        self.denied, self.token, self.down = denied, token, down
+        self.capabilities, self.timeout_seconds = capabilities, timeout_seconds
+        self.requests: list[httpx2.Request] = []
+
+    @property
+    def calls(self) -> list[tuple[str, dict[str, Any]]]:
+        bodies = [json.loads(request.content) for request in self.requests if request.content]
+        return [
+            (body["params"]["name"], body["params"].get("arguments") or {})
+            for body in bodies
+            if body.get("method") == "tools/call" and body["params"]["name"] != tools.CAPABILITIES
+        ]
+
+    def _server(self) -> MCPServer:
+        server = MCPServer("normetry-core")
+        for name, result in self.results.items():
+            server.add_tool(
+                result if callable(result) else _returning(result),
+                name=name,
+                title=name.replace("_", " ").capitalize(),
+                description=f"Shows the organization's {name.removeprefix('list_')}.",
+                structured_output=False,
+            )
+        described = self.capabilities or json.dumps(
+            [
+                {
+                    "name": name,
+                    "title": name.replace("_", " ").capitalize(),
+                    "description": f"Shows the organization's {name}.",
+                    "readOnly": True,
+                    "allowed": name in self.results,
+                }
+                for name in (*self.results, *self.denied)
+            ]
+        )
+        server.add_tool(_returning(described), name=tools.CAPABILITIES, structured_output=False)
+        return server
+
+    @asynccontextmanager
+    async def connect(self, token: str) -> AsyncIterator[Client]:
+        """What `Chat.connect_tools` is in the app, with the network replaced by this server."""
+        server = self._server()
+        app = server.streamable_http_app(stateless_http=True, json_response=True)
+        transport = _CoreTransport(self, httpx2.ASGITransport(app=app))
+        async with (
+            server.session_manager.run(),
+            tools.connect(
+                "http://127.0.0.1:5080/",
+                token,
+                timeout_seconds=self.timeout_seconds,
+                transport=transport,
+            ) as client,
+        ):
+            yield client
+
+
+def _returning(text: str) -> Callable[[], str]:
+    def tool() -> str:
+        return text
+
+    return tool
+
+
+class _CoreTransport(httpx2.AsyncBaseTransport):
+    def __init__(self, core: FakeCore, served: httpx2.ASGITransport) -> None:
+        self.core, self.served = core, served
+
+    async def handle_async_request(self, request: httpx2.Request) -> httpx2.Response:
+        self.core.requests.append(request)
+        if self.core.down:
+            raise httpx2.ConnectError("connection refused", request=request)
+        if request.headers.get("authorization") != f"Bearer {self.core.token}":
+            return httpx2.Response(401, request=request)
+        return await self.served.handle_async_request(request)

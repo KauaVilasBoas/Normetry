@@ -53,6 +53,16 @@ A summary plus `messages`, oldest first:
       "reason": null,
       "language": "en",
       "claims": [{"text": "...", "citations": [{"id": "...", "...": "..."}]}],
+      "parts": [
+        {
+          "type": "data",
+          "id": "7a0d...",
+          "tool": "list_establishments",
+          "title": "List establishments",
+          "result": [{"id": "2b9c...", "name": "Bakery Austin", "type": "Bakery", "jurisdiction": "US"}]
+        },
+        {"type": "claim", "text": "...", "citations": [{"id": "...", "...": "..."}]}
+      ],
       "createdAt": "..."
     }
   ]
@@ -67,8 +77,47 @@ An assistant message:
 | `reason` | for a refusal only: `low_score` (nothing relevant enough was found; no model call) or `no_supported_claims` (no claim survived the citation guard); otherwise `null` |
 | `language` | `en` or `pt`, the language of the question, which the claims are written in. Each citation keeps its chunk's own `language`, which can differ: an English question for a BR establishment cites the Portuguese RDC. `null` only when the turn failed before retrieval (`unavailable`) |
 | `claims` | the [claims](#claim) as they were streamed; empty for a refusal, possibly some for `unavailable` |
+| `parts` | everything the answer showed, in the order it was streamed: the [parts](#parts) of the organization's records first, then one `claim` part per entry of `claims`. Render the answer from `parts`; `claims` stays for readers written before it |
 
-Refusals and unavailable answers carry no display text: the web shows its own copy.
+Refusals and unavailable answers carry no display text: the web shows its own copy. A refusal or an unavailable answer can still have `data`, `not_allowed` or `unavailable_data` parts, shown before that copy: the records were read before the regulation part failed.
+
+### Parts
+
+The chat can show the organization's own records, read from the core through its tools as the user who asked (ADR 018). One model call picks the tools from the question; what a tool returns is shown as it is, and never goes back to a model. Each part has a `type`:
+
+| `type` | Other fields | Meaning |
+|---|---|---|
+| `data` | `id`, `tool`, `title`, `result` | what one tool call returned |
+| `not_allowed` | `tool`, `title` | the question needs a tool that exists and the user's profiles do not allow; nothing was read |
+| `unavailable_data` | `tool`, `title` | the tool was called and its result cannot be shown: the call failed or timed out, the core refused the arguments, or the result was not JSON or was too large |
+| `claim` | `text`, `citations` | a [claim](#claim), the same object as in `claims` |
+
+```json
+{
+  "type": "data",
+  "id": "7a0d...",
+  "tool": "list_establishments",
+  "title": "List establishments",
+  "result": [{"id": "2b9c...", "name": "Bakery Austin", "type": "Bakery", "jurisdiction": "US"}]
+}
+```
+
+```json
+{"type": "not_allowed", "tool": "latest_findings", "title": "Latest findings"}
+```
+
+```json
+{"type": "unavailable_data", "tool": "list_establishments", "title": "List establishments"}
+```
+
+- `tool` is the tool's name in the core, the key the web picks a renderer by. An unknown name gets the generic renderer: new tools arrive without a contract change.
+- `title` is the tool's title in the core, or its name when it has none. It names the capability in the notices' fixed copy. Notices carry no other text.
+- `result` is the tool's own result: its structured content, or its text parsed as JSON. It is always a JSON object or array, at most 64 KiB as compact UTF-8 JSON, and its shape belongs to the tool (`list_establishments`: an array of `{id, name, type, jurisdiction}`, ordered by name). The AI service does not reshape or check it further: render every string as text, never as markup.
+- `id` is unique to the `data` part, a key for the UI. It identifies nothing else.
+- Order: one part per tool call in the order the calls were picked (`data` or `unavailable_data`), then the `not_allowed` notices (one per tool), then the claims. A turn makes at most 4 tool calls.
+- A `data` part is a copy stored with the answer, as shown to that user at that moment, under the permissions the user had then. Reopening the conversation returns it as stored: the core is not asked again, so a record that changed, or a permission the user lost since, does not change it. Only the user who asked can read the conversation; deleting it deletes the copy.
+- The documents rule above is unchanged and applies to claims only: without `documents.read`, `GET /conversations/{conversationId}` leaves a claim that cites a document out of `claims` and out of `parts`. No tool result holds document text unless the core's tool returned it to that user, which the core decides from the user's profiles when the tool is called.
+- Messages stored before parts existed have `parts` holding their claims.
 
 ### Claim
 
@@ -138,13 +187,33 @@ A citation of one of the establishment's own documents (the conversation's estab
 
 | Event | `data` | When |
 |---|---|---|
+| `data` | `{"id", "tool", "title", "result"}`: a `data` [part](#parts) without its `type` | zero or more, before any claim: one per tool call that returned records |
+| `unavailable_data` | `{"tool", "title"}` | in place of `data`, for a tool call whose result cannot be shown |
+| `not_allowed` | `{"tool", "title"}` | zero or more, after the tool calls and before any claim: a tool the user's profiles do not allow |
 | `claim` | a [claim](#claim) plus `language` (the answer's, `pt` or `en`) | zero or more, in order, each already guarded |
 | `done` | `{}` | last event of an answer |
-| `refusal` | `{"reason": "low_score"}` or `{"reason": "no_supported_claims"}` | the only event of a refusal |
-| `unavailable` | `{}` | last event when the model failed (rate limit, credit, outage, no key) or something else broke; claims before it stand |
+| `refusal` | `{"reason": "low_score"}` or `{"reason": "no_supported_claims"}` | last event of a refusal; no claim comes before it |
+| `unavailable` | `{}` | last event when the model failed (rate limit, credit, outage, no key) or something else broke; what was sent before it stands |
 
-Every stream ends with exactly one of `done`, `refusal` or `unavailable`. A refusal is a single event with no claims before it. A claim already sent is never taken back. Comment lines (`: ping`) keep an idle stream open; ignore them.
+```text
+event: data
+data: {"id": "7a0d...", "tool": "list_establishments", "title": "List establishments", "result": [{"id": "2b9c...", "name": "Bakery Austin", "type": "Bakery", "jurisdiction": "US"}]}
 
-The question is stored before the stream starts, and the answer just before the final event. If the client goes away mid-stream, the answer is stored with the claims sent so far, as `kind: "answer"` (or `unavailable` if none came), so reopening the conversation shows what was stored. If the answer itself cannot be stored, the stream ends with `unavailable`: the claims sent before it stand, but the conversation will not show them.
+event: not_allowed
+data: {"tool": "latest_findings", "title": "Latest findings"}
 
-A follow-up is rewritten into a standalone question from the last turns before retrieval. The rewrite is not shown or stored.
+event: unavailable_data
+data: {"tool": "list_establishments", "title": "List establishments"}
+```
+
+Every stream ends with exactly one of `done`, `refusal` or `unavailable`. A refusal has no claims before it. What was already sent is never taken back. Comment lines (`: ping`) keep an idle stream open; ignore them.
+
+Order within one stream: `data` and `unavailable_data` events (one per tool call), then `not_allowed` events, then `claim` events, then the final event. The three record events all arrive together, once the tools answered.
+
+- A turn whose question the records answer has only record events and ends with `done`: the regulation is not searched, so there is no claim and no refusal.
+- A turn that also needs the regulation, or for which no tool was picked, runs the cited answer as before, after the record events if there are any. Its `refusal` or `unavailable` then ends the stream, and the record events before it stand.
+- When the tools cannot be used at all (the core does not answer, the message carries no delegated token, the planner model failed), the turn is the cited answer alone, exactly as before tools existed. No event says so.
+
+The question is stored before the stream starts, and the answer just before the final event. If the client goes away mid-stream, the answer is stored with the parts sent so far, as `kind: "answer"` (or `unavailable` if none came), so reopening the conversation shows what was stored. If the answer itself cannot be stored, the stream ends with `unavailable`: what was sent before it stands, but the conversation will not show it.
+
+A follow-up is rewritten into a standalone question from the last turns before retrieval. The rewrite is not shown or stored. Of an earlier answer the rewrite sees the claims' text and, for each record part, only a fixed marker with the tool's name (`[data: list_establishments]`): what a tool returned is never put into a model prompt.

@@ -197,6 +197,26 @@ class ConversationSettings(BaseSettings):
     rewrite_max_tokens: int = Field(default=1024, gt=0)
 
 
+class ToolSettings(BaseSettings):
+    """The chat's read tools (ADR 018): the core's MCP server, and the planner that picks tools."""
+
+    model_config = _CONFIG
+
+    # The core's internal address, set by the AppHost; the tools are at {core_url}/mcp, the only
+    # path of the core this service calls. Unset: the chat has no tools.
+    core_url: str | None = None
+    # For each request to the core's /mcp (connect, and the answer). A slow or missing core costs
+    # the turn its tools, never its answer.
+    tools_timeout_seconds: float = Field(default=5, gt=0)
+    # Picks the tools, in one call. Needs a price in NORMETRY_MODEL_PRICES (AnswerSettings),
+    # checked at startup.
+    planner_model: str = "claude-haiku-5-5"
+    # Thinking counts toward it. The reply is tool names and their few arguments.
+    planner_max_tokens: int = Field(default=1024, gt=0)
+    # The planner runs before the regulation answer, so a stuck call would hold every turn.
+    planner_timeout_seconds: float = Field(default=15, gt=0)
+
+
 class InspectionSettings(BaseSettings):
     """The simulated inspection's judge (inspection/judge.py): one call per checklist item."""
 

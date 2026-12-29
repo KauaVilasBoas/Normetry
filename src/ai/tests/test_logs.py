@@ -1,18 +1,24 @@
-"""No document text, quote, title, file name, question or answer in a log record or a span (#111).
+"""No document text, quote, title, file name, question or answer in a log record or a span (#111),
+and no delegated token, tool argument or tool result (#275).
 
 One document carries a marker name in its title, its file name (the blob path) and its text. It
 goes through the document consumer (`consumer.handle`, the real `DocumentWorker` and parsing
 subprocess), a chat turn over the real app (real retrieval with fake models, a claim model that
 quotes it, the question being its text) and the inspection consumer (`inspections.handle`, the
-real `InspectionWorker`, a judge that quotes it). Every log record is captured at DEBUG and every
-span in an in-memory exporter, through the app's own `telemetry.instrument`. The marker must
-reach the answer and the findings, and none of the records or spans.
+real `InspectionWorker`, a judge that quotes it). A second chat turn reads records through the
+core's tools (`fakes.FakeCore`, the real MCP client): the marker is in a tool's argument and in its
+result, one call fails, and the delegated token is a marker of its own. Every log record is
+captured at DEBUG and every span in an in-memory exporter, through the app's own
+`telemetry.instrument`. The marker must reach the answer, the shown data and the findings, and
+neither marker any of the records or spans.
 """
 
 import hashlib
+import json
 import logging
 import re
 from collections.abc import AsyncGenerator
+from dataclasses import replace
 from typing import Any
 from uuid import uuid4
 from xml.sax.saxutils import unescape
@@ -20,7 +26,15 @@ from xml.sax.saxutils import unescape
 import anyio
 import pytest
 from conftest import TOKEN
-from fakes import EchoJudge, FakeBroker, FakeContainer, FakeEmbedder, FakeReranker
+from fakes import (
+    EchoJudge,
+    FakeBroker,
+    FakeContainer,
+    FakeCore,
+    FakeEmbedder,
+    FakePlanner,
+    FakeReranker,
+)
 from fastapi.testclient import TestClient
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
@@ -51,6 +65,8 @@ pytestmark = pytest.mark.integration
 MARKER = "Zephyrine Quolmsby"
 # The document's text, and the question word for word, so the fake re-ranker scores it 1.0.
 TEXT = f"{MARKER} checks the walk in cooler every morning and writes the reading in the log."
+# The delegated token of the tools turn: a credential, so no record or span may hold it.
+DELEGATED = "eyJhbGciOiJIUzI1NiJ9.Wobblethwaite.signature"
 _EXCERPT = re.compile(r'<excerpt id="(E\d+)" [^\n]*>\n(.*?)\n</excerpt>', re.DOTALL)
 
 
@@ -135,6 +151,23 @@ def test_the_marker_never_reaches_a_log_record_or_a_span(
         assert MARKER in chat.conversations(caller)[0]["title"]
         assert MARKER in chat.get(caller, conversation).text
 
+        # A turn that reads records through the core's tools: the marker is in the argument the
+        # planner passes and in what the tool returns, and a second call fails.
+        def find_documents(query: str) -> str:
+            return json.dumps([{"title": f"Cooler log kept by {query}"}])
+
+        def broken() -> str:
+            raise ValueError(f"{MARKER} is not allowed")
+
+        core = FakeCore({"find_documents": find_documents, "list_logs": broken}, token=DELEGATED)
+        planner = FakePlanner(("find_documents", {"query": MARKER}), ("list_logs", {}))
+        chat.use(planner=planner, connect_tools=core.connect)
+        events = chat.events(replace(caller, delegated_token=DELEGATED), conversation, TEXT)
+        assert [name for name, _ in events] == ["data", "unavailable_data", "done"]
+        assert MARKER in events[0][1]["result"][0]["title"]
+        assert core.calls == [("find_documents", {"query": MARKER}), ("list_logs", {})]
+        assert MARKER in chat.get(caller, conversation).text
+
         # An inspection of the establishment, as the inspection consumer handles a request.
         inspector = InspectionWorker(
             app_ai,
@@ -172,11 +205,16 @@ def test_the_marker_never_reaches_a_log_record_or_a_span(
     [retrieval] = [r for r in caplog.records if r.name == "normetry_ai.retrieval.hybrid"]
     assert retrieval.tenant_id == str(caller.tenant)
     assert f"establishment={caller.establishment}" in retrieval.getMessage()
-    leaking_spans = [span.name for span in spans if MARKER in span.to_json()]
-    leaking_records = [
-        f"{record.name}: {record.getMessage()}"
-        for record in caplog.records
-        if MARKER in record.getMessage() or MARKER in repr(vars(record))
-    ]
-    assert (leaking_spans, leaking_records) == ([], [])
-    assert MARKER not in caplog.text
+    # The tools step logged its outcome and the failed call, by tool name and error type only.
+    tool_lines = [r.getMessage() for r in caplog.records if r.name.endswith("conversations.tools")]
+    assert any("Chat tool list_logs failed" in line for line in tool_lines)
+    assert any(line.startswith("Chat tools: offered=") for line in tool_lines)
+    for secret in (MARKER, DELEGATED):
+        leaking_spans = [span.name for span in spans if secret in span.to_json()]
+        leaking_records = [
+            f"{record.name}: {record.getMessage()}"
+            for record in caplog.records
+            if secret in record.getMessage() or secret in repr(vars(record))
+        ]
+        assert (leaking_spans, leaking_records) == ([], [])
+        assert secret not in caplog.text

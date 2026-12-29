@@ -26,6 +26,7 @@ from sqlalchemy.exc import DBAPIError
 from normetry_ai.api import create_app
 from normetry_ai.api.auth import INTERNAL_TOKEN_HEADER
 from normetry_ai.api.context import (
+    DELEGATED_TOKEN_HEADER,
     DOCUMENTS_READ_HEADER,
     ESTABLISHMENT_HEADER,
     JURISDICTION_HEADER,
@@ -35,6 +36,7 @@ from normetry_ai.api.context import (
 )
 from normetry_ai.api.conversations import Chat, OpenTurn, answer_turn, get_chat, get_retriever
 from normetry_ai.conversations import store as conversation_store
+from normetry_ai.conversations import tools
 from normetry_ai.db import check_runtime_role, create_db_engine, tenant_transaction
 from normetry_ai.ingestion.chunking import chunk_sections, content_hash
 from normetry_ai.ingestion.corpus import Section, load_manifest, parse_source
@@ -1298,6 +1300,8 @@ class Person:
     jurisdiction: str = "US"
     # The gateway's documents-read header, sent only when the caller holds documents.read.
     documents_read: bool = True
+    # The delegated token the gateway mints for a chat message; None: a turn without tools.
+    delegated_token: str | None = None
 
     @property
     def headers(self) -> dict[str, str]:
@@ -1314,6 +1318,7 @@ class Person:
             **self.headers,
             ESTABLISHMENT_HEADER: str(self.establishment),
             JURISDICTION_HEADER: self.jurisdiction,
+            **({DELEGATED_TOKEN_HEADER: self.delegated_token} if self.delegated_token else {}),
         }
 
 
@@ -1333,11 +1338,15 @@ class ChatApi:
         model: FakeClaims | None = None,
         retriever: FakeRetriever | None = None,
         rewrite: FakeRewrite | None = None,
+        planner: tools.PlannerModel | None = None,
+        connect_tools: tools.Connect | None = None,
     ) -> None:
         self.model = model or FakeClaims(COLD_CLAIM)
         self.retriever = retriever or FakeRetriever(COLD, HOT)
         self.rewrite = rewrite or FakeRewrite()
-        chat = Chat(self.model, self.rewrite, CHAT_SETTINGS, HISTORY_SETTINGS)
+        chat = Chat(
+            self.model, self.rewrite, CHAT_SETTINGS, HISTORY_SETTINGS, planner, connect_tools
+        )
         overrides = self.client.app.dependency_overrides
         overrides[get_chat] = lambda: chat
         overrides[get_retriever] = lambda: self.retriever
