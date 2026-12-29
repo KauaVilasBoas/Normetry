@@ -95,6 +95,8 @@ def test_the_marker_never_reaches_a_log_record_or_a_span(
     # The app's telemetry, exporting to memory instead of OTLP, without a global provider.
     exporter, providers = InMemorySpanExporter(), list[TracerProvider]()
     monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "http://collector.invalid:4317")
+    # Header capture switched on for every request header: the tokens must still be redacted.
+    monkeypatch.setenv("OTEL_INSTRUMENTATION_HTTP_CAPTURE_HEADERS_SERVER_REQUEST", ".*")
     monkeypatch.setattr(telemetry, "OTLPSpanExporter", lambda: exporter)
     monkeypatch.setattr(telemetry, "BatchSpanProcessor", SimpleSpanProcessor)
     monkeypatch.setattr(telemetry.trace, "set_tracer_provider", providers.append)
@@ -209,7 +211,15 @@ def test_the_marker_never_reaches_a_log_record_or_a_span(
     tool_lines = [r.getMessage() for r in caplog.records if r.name.endswith("conversations.tools")]
     assert any("Chat tool list_logs failed" in line for line in tool_lines)
     assert any(line.startswith("Chat tools: offered=") for line in tool_lines)
-    for secret in (MARKER, DELEGATED):
+    # Headers were captured (the tenant's is in a span), the delegated token's only redacted.
+    captured = [dict(span.attributes) for span in spans]
+    assert any(
+        a.get("http.request.header.x_normetry_tenant_id") == (str(caller.tenant),) for a in captured
+    )
+    assert any(
+        a.get("http.request.header.x_normetry_delegated_token") == ("[REDACTED]",) for a in captured
+    )
+    for secret in (MARKER, DELEGATED, TOKEN):
         leaking_spans = [span.name for span in spans if secret in span.to_json()]
         leaking_records = [
             f"{record.name}: {record.getMessage()}"
