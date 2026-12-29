@@ -765,6 +765,10 @@ namespace Normetry.Migrations.Schema
                     b.HasIndex("TenantId", "UserSub", "ConversationId", "CreatedAt")
                         .HasDatabaseName("ix_pending_actions_tenant_id_user_sub_conversation_id_created_");
 
+                    b.HasIndex("TenantId", "UserSub", "ExpiresAt")
+                        .HasDatabaseName("ix_pending_actions_tenant_id_user_sub_expires_at")
+                        .HasFilter("status = 'Pending'");
+
                     b.ToTable("pending_actions", "core", t =>
                         {
                             t.HasCheckConstraint("ck_pending_actions_action", "action IN ('start_inspection')");

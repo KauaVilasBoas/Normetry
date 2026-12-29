@@ -101,6 +101,14 @@ namespace Normetry.Migrations.Schema
                 columns: new[] { "tenant_id", "user_sub", "conversation_id", "created_at" }
             );
 
+            migrationBuilder.CreateIndex(
+                name: "ix_pending_actions_tenant_id_user_sub_expires_at",
+                schema: "core",
+                table: "pending_actions",
+                columns: new[] { "tenant_id", "user_sub", "expires_at" },
+                filter: "status = 'Pending'"
+            );
+
             migrationBuilder.Sql("ALTER TABLE core.pending_actions ENABLE ROW LEVEL SECURITY");
             migrationBuilder.Sql("ALTER TABLE core.pending_actions FORCE ROW LEVEL SECURITY");
             migrationBuilder.Sql(
