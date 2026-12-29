@@ -290,6 +290,37 @@ public sealed class AuditTrailTests
         Assert.Empty(await AuditRows.OfAsync(db, target.Tenant));
     }
 
+    /// <summary>
+    /// A row the database refuses (here, a code PostgreSQL cannot store) is forgotten: the
+    /// scope's next command does not try to save it again with its own change.
+    /// </summary>
+    [Fact]
+    public async Task A_refusal_row_that_was_not_written_is_not_saved_by_the_scopes_next_command()
+    {
+        var target = await TestTenants.NewTargetAsync(db, indexed: false);
+        await using var scope = Scope(target.Tenant, target.Owner);
+        var behavior = Behavior<DeleteDocumentCommand, Result>(scope);
+        var unstorable = new Error("test\0refused", Marker, ErrorType.Conflict);
+        var saved = Guid.CreateVersion7();
+
+        var refused = await behavior.HandleAsync(
+            new DeleteDocumentCommand(Guid.CreateVersion7()),
+            () => Task.FromResult(Result.Failure(unstorable)),
+            Ct
+        );
+        Assert.Empty(await AuditRows.OfAsync(db, target.Tenant));
+        var succeeded = await behavior.HandleAsync(
+            new DeleteDocumentCommand(saved),
+            () => Task.FromResult(Result.Success()),
+            Ct
+        );
+
+        Assert.Same(unstorable, refused.Error);
+        Assert.True(succeeded.IsSuccess);
+        var row = Assert.Single(await AuditRows.OfAsync(db, target.Tenant));
+        Assert.Equal(("succeeded", saved), (row.Outcome, row.TargetId!.Value));
+    }
+
     /// <summary>Both are saved or neither: a change is never kept without its row.</summary>
     [Fact]
     public async Task A_command_whose_audit_row_cannot_be_written_does_not_take_effect()
