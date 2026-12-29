@@ -52,7 +52,8 @@ public static class Permissions
     /// <summary>
     /// What an AI agent may do for the user through the MCP server, one permission per tool. A
     /// tool also needs the permission of the data it reads (<c>establishments.read</c> for
-    /// <c>list_establishments</c>), so an agent never gets more than its user. No profile but
+    /// <c>list_establishments</c>) or of the action it proposes (<c>inspections.run</c> for
+    /// <c>start_inspection</c>), so an agent never gets more than its user. No profile but
     /// Owner holds one until an administrator grants it.
     /// </summary>
     public static class Mcp
@@ -60,6 +61,9 @@ public static class Permissions
         public const string Area = "mcp";
 
         public const string ListEstablishments = "mcp.list_establishments";
+
+        /// <summary>Proposing an inspection, which starts only when the user confirms it.</summary>
+        public const string StartInspection = "mcp.start_inspection";
     }
 
     /// <summary>
@@ -87,6 +91,7 @@ public static class Permissions
         Profiles.Read,
         Profiles.Manage,
         Mcp.ListEstablishments,
+        Mcp.StartInspection,
         Audit.Read,
     ];
 
