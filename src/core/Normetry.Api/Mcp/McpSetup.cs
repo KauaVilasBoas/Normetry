@@ -17,14 +17,14 @@ namespace Normetry.Api.Mcp;
 /// request's scope with the caller, the tenant transaction and RLS of any other endpoint.
 /// Lumen.Mcp enforces access (permission, scope, audit, fail-closed startup) over the store of
 /// Lumen.Authorization (ADR 016), which <see cref="AuthSetup"/> wires to the token's <c>sub</c>
-/// and tenant.
+/// and tenant. The one client is the product's own chat, with a delegated token (ADR 018).
 /// </summary>
 internal static class McpSetup
 {
     public const string Path = "/mcp";
 
-    /// <summary>The OAuth scope a token needs to list or call any tool.</summary>
-    public const string ToolsScope = "mcp:tools";
+    /// <summary>The scope a token needs to list or call any tool.</summary>
+    public const string ToolsScope = DelegatedTokens.ToolsScope;
 
     private const string Instructions =
         "Normetry answers for one organization, the one of the signed-in user. "
@@ -58,11 +58,12 @@ internal static class McpSetup
     }
 
     /// <summary>
-    /// The endpoint needs a valid tenant, like every other one; each tool then needs its own
-    /// permissions and scope.
+    /// The endpoint needs a valid tenant, like every other one, and takes it from a delegated
+    /// token only (<see cref="Policies.Mcp"/>, ADR 018); each tool then needs its own permissions
+    /// and scope.
     /// </summary>
     public static void MapMcpServer(this WebApplication app) =>
-        app.MapMcp(Path).RequireAuthorization(Policies.Tenant);
+        app.MapMcp(Path).RequireAuthorization(Policies.Mcp);
 
     /// <summary>
     /// A <c>tools/call</c> whose name is not a registered tool is refused before the SDK's tool

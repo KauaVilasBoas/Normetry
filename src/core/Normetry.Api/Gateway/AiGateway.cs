@@ -32,6 +32,13 @@ public static class InternalHeaders
     /// service shows tenant document text (citations, quotes) only then.
     /// </summary>
     public const string DocumentsRead = "X-Normetry-Documents-Read";
+
+    /// <summary>
+    /// Only on a chat message (<c>POST .../conversations/{id}/messages</c>): the delegated token
+    /// (<see cref="DelegatedTokens"/>, ADR 018) with which the AI service calls the core's MCP
+    /// server as this user, for this establishment, for five minutes.
+    /// </summary>
+    public const string DelegatedToken = "X-Normetry-Delegated-Token";
 }
 
 /// <summary>
@@ -39,8 +46,9 @@ public static class InternalHeaders
 /// (ADR 004). Only tenant-scoped callers with <c>chat.ask</c> get through. The AI service trusts these headers, so the
 /// gateway removes every internal header and credential the client sent and sets the internal
 /// token, tenant and user from the validated token, plus the establishment and its jurisdiction on
-/// establishment routes (<see cref="EstablishmentScope"/>). Responses are not buffered, so
-/// server-sent events stream through.
+/// establishment routes (<see cref="EstablishmentScope"/>), and on a chat message the delegated
+/// token for the MCP server (<see cref="DelegatedTokens"/>). The user's own token is never
+/// forwarded. Responses are not buffered, so server-sent events stream through.
 /// </summary>
 internal static class AiGateway
 {
@@ -77,7 +85,12 @@ internal static class AiGateway
             .AddServiceDiscoveryDestinationResolver()
             .AddTransforms(context =>
             {
-                context.RequestTransforms.Add(new InternalHeadersTransform(token));
+                context.RequestTransforms.Add(
+                    new InternalHeadersTransform(
+                        token,
+                        context.Services.GetRequiredService<DelegatedTokens>()
+                    )
+                );
                 context.AddResponseTransform(RemoveInternalResponseHeaders);
             });
         return builder;
@@ -188,7 +201,8 @@ internal static class AiGateway
         return app;
     }
 
-    private sealed class InternalHeadersTransform(string token) : RequestTransform
+    private sealed class InternalHeadersTransform(string token, DelegatedTokens delegatedTokens)
+        : RequestTransform
     {
         // Credentials meant for the core never reach the AI service.
         private static readonly string[] Credentials =
@@ -200,8 +214,8 @@ internal static class AiGateway
         public override ValueTask ApplyAsync(RequestTransformContext context)
         {
             RemoveClientInternalHeadersAndCredentials(context);
-            AddCallerHeaders(context);
-            AddEstablishmentHeaders(context);
+            var (tenantId, userId) = AddCallerHeaders(context);
+            AddEstablishmentHeaders(context, tenantId, userId);
             return ValueTask.CompletedTask;
         }
 
@@ -224,7 +238,7 @@ internal static class AiGateway
         /// <see cref="InternalHeaders.DocumentsRead"/> when the caller's permissions include
         /// <c>documents.read</c>.
         /// </summary>
-        private void AddCallerHeaders(RequestTransformContext context)
+        private (Guid TenantId, string UserId) AddCallerHeaders(RequestTransformContext context)
         {
             // The route policy guarantees both; failing here means the policy was removed.
             if (!context.HttpContext.User.TryGetCaller(out var tenantId, out var userId))
@@ -247,13 +261,20 @@ internal static class AiGateway
             {
                 AddHeader(context, InternalHeaders.DocumentsRead, "true");
             }
+            return (tenantId, userId);
         }
 
         /// <summary>
         /// The establishment <see cref="EstablishmentScope"/> loaded and its jurisdiction. An
-        /// establishment route without it means the proxy pipeline lost that step.
+        /// establishment route without it means the proxy pipeline lost that step. A chat message
+        /// (already past the permission, establishment and quota checks) also gets the delegated
+        /// token, minted here from the validated caller and that establishment.
         /// </summary>
-        private static void AddEstablishmentHeaders(RequestTransformContext context)
+        private void AddEstablishmentHeaders(
+            RequestTransformContext context,
+            Guid tenantId,
+            string userId
+        )
         {
             if (context.HttpContext.Features.Get<EstablishmentScope>() is { } establishment)
             {
@@ -267,6 +288,19 @@ internal static class AiGateway
                     InternalHeaders.Jurisdiction,
                     establishment.Jurisdiction.ToString()
                 );
+                if (establishment.ChatConversationId is { } conversationId)
+                {
+                    AddHeader(
+                        context,
+                        InternalHeaders.DelegatedToken,
+                        delegatedTokens.Mint(
+                            userId,
+                            tenantId,
+                            establishment.EstablishmentId,
+                            conversationId
+                        )
+                    );
+                }
             }
             else if (
                 context.HttpContext.GetReverseProxyFeature().Route.Config.RouteId

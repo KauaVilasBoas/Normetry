@@ -26,12 +26,22 @@ internal static class ClaimsPrincipalExtensions
     }
 
     /// <summary>Exactly one <c>tenant_id</c> claim holding a non-empty UUID in 8-4-4-4-12 form.</summary>
-    public static bool TryGetTenantId(this ClaimsPrincipal user, out Guid tenantId)
+    public static bool TryGetTenantId(this ClaimsPrincipal user, out Guid tenantId) =>
+        user.TryGetId(JwtClaimNames.TenantId, out tenantId);
+
+    /// <summary>
+    /// Exactly one <c>establishment_id</c> claim holding a non-empty UUID. Only a delegated token
+    /// (<see cref="DelegatedTokens"/>) carries one.
+    /// </summary>
+    public static bool TryGetEstablishmentId(this ClaimsPrincipal user, out Guid establishmentId) =>
+        user.TryGetId(JwtClaimNames.EstablishmentId, out establishmentId);
+
+    private static bool TryGetId(this ClaimsPrincipal user, string claim, out Guid id)
     {
-        tenantId = Guid.Empty;
-        return user.FindAll(JwtClaimNames.TenantId).ToArray() is [{ Value: { Length: 36 } value }]
-            && Guid.TryParseExact(value, "D", out tenantId)
-            && tenantId != Guid.Empty;
+        id = Guid.Empty;
+        return user.FindAll(claim).ToArray() is [{ Value: { Length: 36 } value }]
+            && Guid.TryParseExact(value, "D", out id)
+            && id != Guid.Empty;
     }
 
     /// <summary>

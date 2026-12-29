@@ -7,9 +7,15 @@ namespace Normetry.Api.Gateway;
 /// <summary>
 /// The establishment of a request on <c>/ai/establishments/{id}/...</c>, loaded under RLS before
 /// anything is forwarded. The gateway turns it into <c>X-Normetry-Establishment-Id</c> and
-/// <c>X-Normetry-Jurisdiction</c>.
+/// <c>X-Normetry-Jurisdiction</c>. <see cref="ChatConversationId"/> is set only for a chat message
+/// that passed the daily quota: the conversation its path names, for which the gateway mints the
+/// delegated token (<c>X-Normetry-Delegated-Token</c>).
 /// </summary>
-internal sealed record EstablishmentScope(Guid EstablishmentId, Jurisdiction Jurisdiction)
+internal sealed record EstablishmentScope(
+    Guid EstablishmentId,
+    Jurisdiction Jurisdiction,
+    string? ChatConversationId = null
+)
 {
     public const string RouteId = "ai-establishment";
 
@@ -25,6 +31,9 @@ internal sealed record EstablishmentScope(Guid EstablishmentId, Jurisdiction Jur
     private const string ConversationsSegment = "conversations";
 
     private const string MessagesSegment = "messages";
+
+    /// <summary>Where a chat message's path holds its conversation: <c>{id}/conversations/{it}/messages</c>.</summary>
+    private const int ConversationIdIndex = 2;
 
     private const char SegmentSeparator = '/';
 
@@ -58,15 +67,20 @@ internal sealed record EstablishmentScope(Guid EstablishmentId, Jurisdiction Jur
             return;
         }
 
-        if (
-            IsChatMessage(context.Request.Method, segments)
-            && !await ChatMessageQuota.CountAsync(context)
-        )
+        var chatMessage = IsChatMessage(context.Request.Method, segments);
+        if (chatMessage && !await ChatMessageQuota.CountAsync(context))
         {
             return;
         }
 
-        context.Features.Set(establishment);
+        context.Features.Set(
+            chatMessage
+                ? establishment with
+                {
+                    ChatConversationId = segments[ConversationIdIndex],
+                }
+                : establishment
+        );
         await next(context);
     }
 
