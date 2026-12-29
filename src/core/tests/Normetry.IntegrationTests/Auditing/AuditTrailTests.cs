@@ -7,12 +7,15 @@ using Microsoft.Extensions.Logging.Abstractions;
 using Normetry.Application.Auditing;
 using Normetry.Application.Documents.DeleteDocument;
 using Normetry.Application.Establishments.CreateEstablishment;
+using Normetry.Application.Identity.CreateProfile;
 using Normetry.BuildingBlocks.Cqrs;
 using Normetry.BuildingBlocks.Results;
 using Normetry.Domain.Establishments;
 using Normetry.Infrastructure.Auditing;
+using Normetry.Infrastructure.Authorization;
 using Normetry.Infrastructure.Persistence;
 using Normetry.IntegrationTests.Database;
+using Normetry.IntegrationTests.Inspections;
 using Xunit;
 
 namespace Normetry.IntegrationTests.Auditing;
@@ -317,6 +320,268 @@ public sealed class AuditTrailTests
 
         Assert.Equal(1, await CountAsync(target.Tenant, "establishments"));
         Assert.Empty(await AuditRows.OfAsync(db, target.Tenant));
+    }
+
+    /// <summary>
+    /// Another tenant's real ids are as unknown as random ones: the row lands in the caller's
+    /// trail with the same outcome, and the other tenant's trail and data do not move.
+    /// </summary>
+    [Fact]
+    public async Task Commands_naming_another_tenants_ids_are_recorded_only_in_the_callers_trail()
+    {
+        var a = await TestTenants.NewTargetAsync(db);
+        var b = await TestTenants.NewTargetAsync(db);
+        var documentOfB = await TestTenants.AddDocumentAsync(db, b, "Indexed");
+        var profileOfB = await TestTenants.GrantAsync(db, b.Tenant, Guid.NewGuid().ToString());
+        Guid inspectionOfB,
+            findingOfB;
+        using (var clientB = InspectionEndpointTests.Client(db.Api, b))
+        {
+            inspectionOfB = await InspectionEndpointTests.StartAsync(clientB, b);
+            await InspectionEndpointTests.HandleAsync(
+                db.Api,
+                b.Tenant,
+                InspectionEndpointTests.Completed(b.Establishment, inspectionOfB)
+            );
+            var inspection = await clientB.GetFromJsonAsync<System.Text.Json.JsonElement>(
+                $"{InspectionEndpointTests.StartPath(b)}/{inspectionOfB}",
+                Ct
+            );
+            findingOfB = inspection.GetProperty("findings")[0].GetProperty("id").GetGuid();
+        }
+        var trailOfB = await AuditRows.TextOfAsync(db, b.Tenant);
+        using var client = Client(a);
+
+        // Each request twice: with B's id, then with an id nobody has.
+        foreach (var real in new[] { true, false })
+        {
+            Guid Id(Guid ofB) => real ? ofB : Guid.CreateVersion7();
+            using var document = await client.DeleteAsync($"/documents/{Id(documentOfB)}", Ct);
+            using var profile = await client.DeleteAsync($"/profiles/{Id(profileOfB)}", Ct);
+            using var finding = await client.PostAsync(
+                $"/establishments/{a.Establishment}/inspections/{Id(inspectionOfB)}/findings/{Id(findingOfB)}/accept",
+                null,
+                Ct
+            );
+            Assert.All([document, profile, finding], response =>
+                Assert.Equal(HttpStatusCode.NotFound, response.StatusCode)
+            );
+        }
+
+        var rows = await AuditRows.OfAsync(db, a.Tenant);
+        (string, string)[] refused =
+        [
+            ("DeleteDocument", "document.not_found"),
+            ("DeleteProfile", "profile.not_found"),
+            ("ReviewFinding", "finding.not_found"),
+        ];
+        Assert.Equal([.. refused, .. refused], rows.Select(row => (row.Action, row.Outcome)));
+        Assert.Equal(
+            [documentOfB, profileOfB, findingOfB],
+            rows.Take(3).Select(row => row.TargetId!.Value)
+        );
+        Assert.All(rows, row => Assert.Equal((a.Tenant, a.Owner), (row.TenantId, row.ActorSub)));
+        Assert.Equal(trailOfB, await AuditRows.TextOfAsync(db, b.Tenant));
+        Assert.DoesNotContain(trailOfB, text => text.Contains(a.Owner));
+    }
+
+    /// <summary>
+    /// ADR 017's consequence, pinned: Lumen saves outside the request's transaction, so when the
+    /// core save fails after it, the row says <c>unexpected</c> although the profile exists in
+    /// Lumen (owned by no tenant until a create of the same name takes it over).
+    /// </summary>
+    [Fact]
+    public async Task A_profile_command_whose_core_save_fails_after_Lumen_saved_is_unexpected()
+    {
+        var target = await TestTenants.NewTargetAsync(db, indexed: false);
+        var name = $"Left behind {Guid.NewGuid():N}";
+        await using var scope = Scope(target.Tenant, target.Owner);
+        // Something the save cannot write: a row of another tenant, which RLS refuses.
+        scope
+            .Services.GetRequiredService<CoreDbContext>()
+            .Establishments.Add(
+                Establishment.Create(
+                    Guid.NewGuid(),
+                    "Not ours",
+                    EstablishmentType.Restaurant,
+                    Jurisdiction.US
+                )
+            );
+
+        await Assert.ThrowsAsync<Microsoft.EntityFrameworkCore.DbUpdateException>(() =>
+            scope
+                .Services.GetRequiredService<IDispatcher>()
+                .SendAsync(new CreateProfileCommand(name), Ct)
+        );
+
+        var row = Assert.Single(await AuditRows.OfAsync(db, target.Tenant));
+        Assert.Equal(
+            ("CreateProfile", "unexpected", "profile", null, target.Owner),
+            (row.Action, row.Outcome, row.TargetKind, row.TargetId, row.ActorSub)
+        );
+        await using var session = await Session.BeginAsync(
+            db.ConnectionString("app_core"),
+            target.Tenant
+        );
+        Assert.Equal(
+            1L,
+            await session.ScalarAsync<long>(
+                """SELECT count(*) FROM "Lumen"."Profile" WHERE "Name" = $1 AND NOT "IsDeleted" """,
+                ProfileNames.Stored(target.Tenant, name)
+            )
+        );
+        // Only Owner, Manager and Auditor: the tenant owns no profile of that name.
+        Assert.Equal(
+            3L,
+            await session.ScalarAsync<long>("SELECT count(*) FROM core.tenant_profiles")
+        );
+    }
+
+    [Fact]
+    public async Task A_request_cancelled_before_its_handler_returned_leaves_no_row()
+    {
+        var target = await TestTenants.NewTargetAsync(db, indexed: false);
+        await using var scope = Scope(target.Tenant, target.Owner);
+        var core = scope.Services.GetRequiredService<CoreDbContext>();
+        var behavior = Behavior<DeleteDocumentCommand, Result>(scope);
+        var command = new DeleteDocumentCommand(Guid.CreateVersion7());
+        using var gone = new CancellationTokenSource();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            behavior.HandleAsync(
+                command,
+                () =>
+                {
+                    core.Establishments.Add(
+                        Establishment.Create(
+                            target.Tenant,
+                            "Never saved",
+                            EstablishmentType.Restaurant,
+                            Jurisdiction.US
+                        )
+                    );
+                    gone.Cancel();
+                    gone.Token.ThrowIfCancellationRequested();
+                    return Task.FromResult(Result.Success());
+                },
+                gone.Token
+            )
+        );
+        // Cancelled before anything started, too.
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
+            behavior.HandleAsync(command, () => Task.FromResult(Result.Success()), gone.Token)
+        );
+
+        Assert.Empty(await AuditRows.OfAsync(db, target.Tenant));
+        Assert.Equal(1, await CountAsync(target.Tenant, "establishments"));
+    }
+
+    /// <summary>A timeout inside the command is a failure of the command, not the caller leaving.</summary>
+    [Fact]
+    public async Task A_cancellation_the_caller_did_not_ask_for_is_unexpected()
+    {
+        var target = await TestTenants.NewTargetAsync(db, indexed: false);
+        await using var scope = Scope(target.Tenant, target.Owner);
+
+        await Assert.ThrowsAsync<TaskCanceledException>(() =>
+            Behavior<DeleteDocumentCommand, Result>(scope)
+                .HandleAsync(
+                    new DeleteDocumentCommand(Guid.CreateVersion7()),
+                    () => throw new TaskCanceledException(),
+                    Ct
+                )
+        );
+
+        var row = Assert.Single(await AuditRows.OfAsync(db, target.Tenant));
+        Assert.Equal("unexpected", row.Outcome);
+    }
+
+    /// <summary>
+    /// What the handler did outside the transaction (a Lumen change, a blob) is already in
+    /// effect, so a caller who leaves after it returned cannot stop the save and its row.
+    /// </summary>
+    [Fact]
+    public async Task A_request_cancelled_after_its_handler_succeeded_still_commits_change_and_row()
+    {
+        var target = await TestTenants.NewTargetAsync(db, indexed: false);
+        await using var scope = Scope(target.Tenant, target.Owner);
+        var core = scope.Services.GetRequiredService<CoreDbContext>();
+        using var gone = new CancellationTokenSource();
+
+        var result = await Behavior<DeleteDocumentCommand, Result>(scope)
+            .HandleAsync(
+                new DeleteDocumentCommand(Guid.CreateVersion7()),
+                () =>
+                {
+                    core.Establishments.Add(
+                        Establishment.Create(
+                            target.Tenant,
+                            "Saved",
+                            EstablishmentType.Restaurant,
+                            Jurisdiction.US
+                        )
+                    );
+                    gone.Cancel();
+                    return Task.FromResult(Result.Success());
+                },
+                gone.Token
+            );
+
+        Assert.True(result.IsSuccess);
+        Assert.Equal(2, await CountAsync(target.Tenant, "establishments"));
+        var row = Assert.Single(await AuditRows.OfAsync(db, target.Tenant));
+        Assert.Equal(("DeleteDocument", "succeeded"), (row.Action, row.Outcome));
+    }
+
+    [Fact]
+    public async Task After_a_refusal_the_scopes_next_command_saves_only_its_own_change_and_row()
+    {
+        var target = await TestTenants.NewTargetAsync(db, indexed: false);
+        await using var scope = Scope(target.Tenant, target.Owner);
+        var core = scope.Services.GetRequiredService<CoreDbContext>();
+        var behavior = Behavior<DeleteDocumentCommand, Result>(scope);
+        var (first, second) = (Guid.CreateVersion7(), Guid.CreateVersion7());
+        Func<Task<Result>> Adding(string name, Result result) =>
+            () =>
+            {
+                core.Establishments.Add(
+                    Establishment.Create(
+                        target.Tenant,
+                        name,
+                        EstablishmentType.Restaurant,
+                        Jurisdiction.US
+                    )
+                );
+                return Task.FromResult(result);
+            };
+
+        var refused = await behavior.HandleAsync(
+            new DeleteDocumentCommand(first),
+            Adding("Never saved", Result.Failure(Refusal)),
+            Ct
+        );
+        var succeeded = await behavior.HandleAsync(
+            new DeleteDocumentCommand(second),
+            Adding("Saved", Result.Success()),
+            Ct
+        );
+
+        Assert.False(refused.IsSuccess);
+        Assert.True(succeeded.IsSuccess);
+        Assert.Equal(
+            [("test.refused", first), ("succeeded", second)],
+            (await AuditRows.OfAsync(db, target.Tenant)).Select(row =>
+                (row.Outcome, row.TargetId!.Value)
+            )
+        );
+        await using var session = await Session.BeginAsync(
+            db.ConnectionString("app_core"),
+            target.Tenant
+        );
+        Assert.Equal(
+            ["Kitchen", "Saved"],
+            await session.ColumnAsync<string>("SELECT name FROM core.establishments ORDER BY name")
+        );
     }
 
     [Theory]
