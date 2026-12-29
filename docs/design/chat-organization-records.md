@@ -1,6 +1,5 @@
 # Spec: Organization records in the chat (#275)
 
-
 Ask the Regulation can show the organization's own records next to its cited answers. An answer is an ordered list of parts: `claim` (unchanged), `data`, `not_allowed` and `unavailable_data`. The three new parts are drawn by the product from structured data and fixed copy, never from model prose. Records are facts about the organization and never a rule, so users must be able to tell them from the regulation by sight and with a screen reader. Everything below adds to DESIGN.md §5 (Chat, Inline notice, Table); what is not mentioned stays as it is there.
 
 ## 1. Parts in the assistant message
@@ -107,7 +106,7 @@ Both use the existing Inline notice (`Notice` in `ui/feedback.tsx`): `--bg-inset
 
 - History shows parts exactly as stored, whole, in order, with no animation and no announcements. The web never re-reads the records.
 - The footer carries the time: "Read Dec 29, 2026, 3:42 PM. These records may have changed since." It uses `dateTime()` from `copy.ts`, and always the full date and time: a bare "3:42 PM" would be wrong the next day.
-- `{when}` is the assistant message's `createdAt` for a stored turn, and the moment the part arrived (the browser clock) for a live one. The `data` part carries no time of its own. `Turn` has to carry the time; it does not today.
+- `{when}` is the assistant message's `createdAt` for a stored turn, and the moment the part arrived (the browser clock) for a live one. The `data` part carries no time of its own. The web stamps it on its own copy of the part (`readAt` in `api/chat.ts`); it is not a contract field.
 - The footer shows on live blocks too, so the block reads the same before and after a reload.
 - Notices have no time line: they state nothing about the records.
 
@@ -158,7 +157,7 @@ Both use the existing Inline notice (`Notice` in `ui/feedback.tsx`): `--bg-inset
 | Announcements | the screen's `announce` / `PoliteRegion` |
 | Time | `dateTime()` in `copy.ts` |
 
-- **New primitive (proposal): `RecordBlock` in `ui/display.tsx`.** It is the frame from §2: icon, label, title, count, bounded scroller, footer. No existing primitive is an inset panel with a header and a scrolling body, and every later tool needs it.
+- **New primitive: `RecordBlock` in `ui/display.tsx`**, with `useOverflows` in `ui/focus.ts`, which gives the scroller its tab stop. It is the frame from §2: icon, label, title, count, bounded scroller, footer. No existing primitive is an inset panel with a header and a scrolling body, and every later tool needs it.
 - The establishments table and the generic renderer are chat components that fill it, not primitives.
 - No other new primitive. `SystemMessage` is not used for the notices: without a surface it would read as part of the answer's prose when claims follow it.
 
@@ -190,20 +189,22 @@ Reused unchanged: `chat.checking`, `chat.answerComplete`, `chat.assistant`, `cop
 
 ## 11. Decisions and open points
 
-1. **DESIGN.md:**
-   - Add a "Record block" row to §5 (the frame in §2).
-   - Extend the "Chat" row: the bubble holds parts in order, 12px between claims and 16px around blocks and notices.
-   - Add to §6: record blocks appear whole.
-   - Link this file from the Ask the Regulation row in §8.
-2. **Contract:** the events, the stored message's `parts` and the part types are in `src/shared/contracts/chat-api.md` and `src/web/src/api/contract.ts`.
-3. **No `readAt` on the `data` part (decided):** the part does not carry a read time. The web uses the message's `createdAt` and, live, the browser clock (§7).
-4. **`title` language (decided for now):** the web shows `title` as sent, for known and unknown tools alike. A per-tool label in `copy.ts` (as `copy.permissions["mcp.list_establishments"].label` already is) is a question for the PT switch, not for #275.
-5. **Pending line:** "Checking {regulation}…" also shows before an answer that turns out to be only records. A neutral line or a `tool_started { tool, title }` event ("Reading {title}…") is worth adding only if a tool gets slow enough to notice.
-6. **Not built here:**
+1. **DESIGN.md** has the Record block row (§5), the parts sentence in the Chat row, the fade clause in §6 and the link in §8.
+2. **As built:**
+   - a refusal after record parts uses the failure layout (parts, divider, message);
+   - the fade is for live answers only, and the footer and `aria-describedby` are left out when the time does not parse;
+   - with only one of type or jurisdiction, the second line shows that one alone;
+   - a mixed array or an array of arrays renders as the list, table columns come from the first 100 rows, a result with only id keys reads "Nothing to show.", and the `<dl>` is a 1:2 grid from 640px;
+   - the live lines are said when the part arrives, also while it waits behind a revealing claim.
+3. **Contract:** the events, the stored message's `parts` and the part types are in `src/shared/contracts/chat-api.md` and `src/web/src/api/contract.ts`.
+4. **No `readAt` on the `data` part (decided):** the part does not carry a read time. The web uses the message's `createdAt` and, live, the browser clock (§7).
+5. **`title` language (decided for now):** the web shows `title` as sent, for known and unknown tools alike. A per-tool label in `copy.ts` (as `copy.permissions["mcp.list_establishments"].label` already is) is a question for the PT switch, not for #275.
+6. **Pending line:** "Checking {regulation}…" also shows before an answer that turns out to be only records. A neutral line or a `tool_started { tool, title }` event ("Reading {title}…") is worth adding only if a tool gets slow enough to notice.
+7. **Not built here:**
    - rows as links, or a "current establishment" marker;
    - a link to Settings › Profiles in the `not_allowed` notice;
    - sorting or filtering inside a block.
-7. **Stored parts and permissions:** a stored `data` part is returned as stored to the user it was shown to, also after their profile changed (ADR 018).
+8. **Stored parts and permissions:** a stored `data` part is returned as stored to the user it was shown to, also after their profile changed (ADR 018).
 
 ## 12. Review checklist (against the built screen)
 
