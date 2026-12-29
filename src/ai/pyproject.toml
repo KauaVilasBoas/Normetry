@@ -50,7 +50,8 @@ select = ["E", "F", "I", "B", "UP", "S"]
 testpaths = ["tests"]
 # `model` tests load the real embedding model (2.3 GB download on first use): left out unless asked
 # for with `-m model` (a later -m replaces this one). CI runs them in a job of their own.
-addopts = ["-m", "not model"]
+# `routing` is paid and loads no model: left out the same way, and by no CI job.
+addopts = ["-m", "not model and not routing"]
 markers = [
     # Needs Docker (Testcontainers). Skip locally with -m "not integration"; CI runs them.
     "integration: runs against a PostgreSQL container",
@@ -63,6 +64,9 @@ markers = [
     # Paid (Anthropic API): also model and integration, never eval. Skipped without
     # NORMETRY_ANTHROPIC_API_KEY and never run in CI: `uv run pytest -m inspection`.
     "inspection: the inspection eval on the synthetic establishments (evals/README.md)",
+    # Paid (Anthropic API), needs neither Docker nor a local model. Skipped without
+    # NORMETRY_ANTHROPIC_API_KEY and never run in CI: `uv run pytest -m routing`.
+    "routing: the planner routing eval with the real planner model (evals/README.md)",
 ]
 
 [dependency-groups]
