@@ -55,7 +55,7 @@ Any other `/ai/*` path is forwarded the same way, without establishment headers.
 - `chat.ask` does not include `documents.read`, and a chat answer can quote the establishment's documents. So the AI service shows documents only to a caller whose request carries exactly one `X-Normetry-Documents-Read: true`; absent, repeated or any other value means no. Without it the chat searches the corpus only, and the conversation read (`GET /conversations/{conversation_id}`) and a follow-up's history leave out every stored claim that cites a document (`chat-api.md`).
 - The AI service does not count or limit chat messages; the core does, before forwarding.
 - No other header, body field or query parameter identifies the tenant, the user, the establishment or the jurisdiction.
-- `X-Normetry-Delegated-Token` is read at most once per request. Absent (every route but the chat message, or a core without the feature) means the turn has no tools and answers from the regulation as before; repeated is a 400. The AI service does not validate or decode it: only the core can, and the tenant, user and establishment still come from the headers above. It is a credential: never logged, stored, put in a trace or sent anywhere but the core's `/mcp`.
+- `X-Normetry-Delegated-Token` is read at most once per request. Absent (every route but the chat message, or a core without the feature) means the turn has no tools and answers from the regulation as before; repeated or empty is a 400, on any route. The AI service does not validate or decode it: only the core can, and the tenant, user and establishment still come from the headers above. It is a credential: never logged, stored, put in a trace or sent anywhere but the core's `/mcp`.
 
 ## Delegated token
 
