@@ -20,6 +20,7 @@ class UsageFeature(StrEnum):
     CHAT = "chat"  # the chat answer
     REWRITE = "rewrite"  # the follow-up rewrite
     INSPECTION = "inspection"  # an inspection's judge
+    PLANNER = "planner"  # the chat's tool pick
 
 
 @dataclass(frozen=True, slots=True)
