@@ -1,6 +1,6 @@
-# Internal HTTP contract: core gateway to AI service
+# Internal HTTP contract: core gateway and AI service
 
-The AI service has no public ingress (ADR 004). Every HTTP request it receives comes through the YARP routes `/ai/{**catch-all}` and `/ai/establishments/{**rest}` in `Normetry.Api`, which turn the validated JWT, and on establishment routes the establishment the core loaded, into the headers below. Both sides implement this file; a change to it changes both sides in the same pull request.
+The AI service has no public ingress (ADR 004). Every HTTP request it receives comes through the YARP routes `/ai/{**catch-all}` and `/ai/establishments/{**rest}` in `Normetry.Api`, which turn the validated JWT, and on establishment routes the establishment the core loaded, into the headers below. The AI service makes one kind of HTTP call back: to the core's MCP server, while it answers a chat message ([Calls from the AI service to the core](#calls-from-the-ai-service-to-the-core), ADR 018). Both sides implement this file; a change to it changes both sides in the same pull request.
 
 ## Headers
 
@@ -12,15 +12,16 @@ The AI service has no public ingress (ADR 004). Every HTTP request it receives c
 | `X-Normetry-Establishment-Id` | Non-nil UUID, lower-case 8-4-4-4-12 form; only on establishment routes | the establishment the core loaded under RLS from the path | `establishment_context` (`api/context.py`) |
 | `X-Normetry-Jurisdiction` | `US`, `EU` or `BR`; only on establishment routes | that establishment's `jurisdiction` column | `establishment_context` |
 | `X-Normetry-Documents-Read` | `true`, and only when the caller holds `documents.read`; absent otherwise | the caller's permissions (ADR 012) | `request_context` (`documents_read`) |
+| `X-Normetry-Delegated-Token` | A JWT the core signs (see [Delegated token](#delegated-token)); only on the chat message route | minted by the gateway from the validated JWT and the establishment it loaded | `request_context` |
 
-Each header appears at most once on a forwarded request. The token, tenant and user headers are on every request; the establishment and jurisdiction headers only on establishment routes, and never on any other route; the documents-read header on both routes, only for a caller who may read the tenant's documents. The JWT carries neither establishment nor jurisdiction: the core reads them from `core.establishments` under RLS, which proves the establishment belongs to the caller's tenant.
+Each header appears at most once on a forwarded request. The token, tenant and user headers are on every request; the establishment and jurisdiction headers only on establishment routes, and never on any other route; the documents-read header on both routes, only for a caller who may read the tenant's documents; the delegated token only on `POST .../conversations/{conversation_id}/messages`, after the quota counted the message. The JWT carries neither establishment nor jurisdiction: the core reads them from `core.establishments` under RLS, which proves the establishment belongs to the caller's tenant.
 
 ## Routes
 
 | Browser calls | AI service receives | Establishment headers |
 |---|---|---|
 | `POST /ai/establishments/{establishment_id}/conversations` | `POST /establishments/{establishment_id}/conversations` | yes |
-| `POST /ai/establishments/{establishment_id}/conversations/{conversation_id}/messages` (answered with SSE) | `POST /establishments/{establishment_id}/conversations/{conversation_id}/messages` | yes; counted against the daily quota |
+| `POST /ai/establishments/{establishment_id}/conversations/{conversation_id}/messages` (answered with SSE) | `POST /establishments/{establishment_id}/conversations/{conversation_id}/messages` | yes; counted against the daily quota; carries the delegated token |
 | anything else under `/ai/establishments/{establishment_id}/` | the same path without `/ai` | yes |
 | `GET /ai/conversations`, `GET /ai/conversations/{conversation_id}`, `DELETE /ai/conversations/{conversation_id}` | the same path without `/ai` | no |
 
@@ -37,6 +38,7 @@ Any other `/ai/*` path is forwarded the same way, without establishment headers.
 - It sets `X-Normetry-Documents-Read: true` on both routes only when the caller's profiles grant `documents.read`, and leaves it out otherwise (the inbound copy is already removed).
 - On `/ai/establishments/{establishment_id}/...` it first loads the establishment in a transaction scoped to the caller's tenant. An id that is malformed (anything but the lower-case 8-4-4-4-12 form, so the forwarded path holds exactly the header value), unknown or another tenant's gets 404 and nothing is forwarded. So does a path with an encoded slash or percent (`%2F`, `%252F`) or an empty segment (`//`; one trailing slash is fine), which the AI service could route differently from the core.
 - Establishment paths are forwarded only by that route. On any other `/ai/*` path, a first non-empty segment of `establishments` (any case, as in `/ai//establishments/...`) or a `%` left after decoding gets 404. Otherwise it sets `X-Normetry-Establishment-Id` and `X-Normetry-Jurisdiction` from that row.
+- On `POST .../conversations/{conversation_id}/messages`, after the permission, establishment and quota checks passed, it mints a delegated token for that message and sets `X-Normetry-Delegated-Token`. No other route gets one, and a copy the client sent is already removed. The user's own token is never forwarded, there or anywhere.
 - `POST .../conversations/{conversation_id}/messages` (any case, trailing slash included) counts one message for the caller's tenant, user and UTC day before forwarding, so a message the AI service then fails on still counts. Over the plan's daily limit the core answers 429 with `Retry-After` (seconds to the next UTC midnight) and forwards nothing. Counted responses carry `RateLimit-Limit`, `RateLimit-Remaining` and `RateLimit-Reset` (seconds to the reset), set as the response starts, so they replace any the AI service sent and the stream is not buffered. Unlimited plans get none of the three. Plans and limits: `Chat` in the core's configuration.
 - The destination is `http://ai`, resolved by Aspire service discovery from `Services:ai:http:0`. The core refuses to start without that setting: service discovery would otherwise fall back to a DNS lookup of `ai` and send the token to whatever host answers.
 - Every `X-Normetry-*` response header is removed before the response reaches the client.
@@ -53,3 +55,22 @@ Any other `/ai/*` path is forwarded the same way, without establishment headers.
 - `chat.ask` does not include `documents.read`, and a chat answer can quote the establishment's documents. So the AI service shows documents only to a caller whose request carries exactly one `X-Normetry-Documents-Read: true`; absent, repeated or any other value means no. Without it the chat searches the corpus only, and the conversation read (`GET /conversations/{conversation_id}`) and a follow-up's history leave out every stored claim that cites a document (`chat-api.md`).
 - The AI service does not count or limit chat messages; the core does, before forwarding.
 - No other header, body field or query parameter identifies the tenant, the user, the establishment or the jurisdiction.
+- `X-Normetry-Delegated-Token` is read at most once per request. Absent (every route but the chat message, or a core without the feature) means the turn has no tools and answers from the regulation as before; repeated is a 400. The AI service does not validate or decode it: only the core can, and the tenant, user and establishment still come from the headers above. It is a credential: never logged, stored, put in a trace or sent anywhere but the core's `/mcp`.
+
+## Delegated token
+
+The delegated token lets the AI service read the organization's records as the user who sent the message, and do nothing else (ADR 018).
+
+- A JWT signed by the core with HS256. The key is 32 random bytes the core generates when it starts and keeps in memory, so only the core instance that minted a token accepts it, and a restart drops the tokens in flight.
+- Claims: `iss` = `normetry-core`, `aud` = `normetry-mcp`, `azp` = `normetry-chat`, `sub` (the user), `tenant_id`, `establishment_id` (the one the core loaded under RLS from the path), `conversation_id` (the path's segment, as sent), `scope` = `mcp:tools`, `jti`, `iat`, `nbf` and `exp` = five minutes after it was minted.
+- One per chat message. It is valid for that user, tenant and establishment only, and it carries no permission: the core reads the user's profiles on every call, so a profile change applies to the next call.
+- The core accepts it on `/mcp` only. On every other endpoint it is a 401, and `/mcp` answers 401 to every other token, the web app's included.
+
+## Calls from the AI service to the core
+
+- The only HTTP call the AI service makes to the core is to `{NORMETRY_CORE_URL}/mcp`, the core's MCP server (streamable HTTP, stateless), with `Authorization: Bearer {delegated token}`. It calls no other path of the core, and never with the internal token.
+- `NORMETRY_CORE_URL` is the core's internal http address. The AppHost sets it; the AI service does not wait for the core to start. Without it, or when the core does not answer, the turn has no tools.
+- `tools/list` shows only the tools the user may use. The tool `describe_capabilities` (which needs only the token's scope) returns every tool as `{ name, title, description, readOnly, allowed }`, so the chat can tell a tool the user's profile does not allow from one that does not exist. It returns none of the tenant's data.
+- A tool takes the establishment from the token, never from an argument.
+- `/mcp` counts against the user's request rate limit in the core like any other request of that user, and answers 429 past it.
+- Tool results are data of the tenant's records. They are shown to the user as structured data and never go into a model prompt (`chat-api.md`).
