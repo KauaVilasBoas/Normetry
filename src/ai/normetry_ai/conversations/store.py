@@ -2,7 +2,8 @@
 
 Every function takes a connection from tenant_transaction: RLS keeps the tenant to its own rows,
 and each query's user filter keeps a user to their own conversations. Results are the chat API's
-JSON shapes (src/shared/contracts/chat-api.md); stored claims are kept in that shape already.
+JSON shapes (src/shared/contracts/chat-api.md); stored claims are kept in that shape already, and
+so is what the tools showed (`tool_parts`: data and notices, conversations/tools.py).
 """
 
 import json
@@ -46,6 +47,14 @@ def without_documents(claims: Sequence[dict[str, Any]]) -> list[dict[str, Any]]:
     ]
 
 
+def history_text(tool_parts: Sequence[dict[str, Any]], claims: Sequence[dict[str, Any]]) -> str:
+    """An answer as a follow-up's rewrite sees it: the claims' text, and for what a tool showed
+    only a fixed marker with the tool's name (`[data: list_establishments]`). Records are never
+    put into a prompt: their text must not steer a model."""
+    markers = [f"[{part['type']}: {part['tool']}]" for part in tool_parts]
+    return " ".join(markers + [claim["text"] for claim in claims])
+
+
 def _message(row: RowMapping, documents: bool) -> dict[str, Any]:
     if row["role"] == Role.USER:
         return {
@@ -54,13 +63,17 @@ def _message(row: RowMapping, documents: bool) -> dict[str, Any]:
             "text": row["text"],
             "createdAt": row["created_at"],
         }
+    claims = row["claims"] if documents else without_documents(row["claims"])
     return {
         "id": row["id"],
         "role": Role.ASSISTANT,
         "kind": row["kind"],
         "reason": row["reason"],
         "language": row["language"],
-        "claims": row["claims"] if documents else without_documents(row["claims"]),
+        "claims": claims,
+        # What a tool showed is returned as stored: it was read from the core with this user's
+        # own permissions, and is not read again. It always came before the claims.
+        "parts": [*row["tool_parts"], *({"type": "claim", **claim} for claim in claims)],
         "createdAt": row["created_at"],
     }
 
@@ -123,7 +136,8 @@ def get_conversation(
         return None
     messages = connection.execute(
         text(
-            "SELECT id, role, text, kind, reason, language, claims, created_at FROM ai.messages"
+            "SELECT id, role, text, kind, reason, language, claims, tool_parts, created_at"
+            " FROM ai.messages"
             " WHERE conversation_id = :id ORDER BY created_at, id"
         ),
         {"id": conversation_id},
@@ -156,6 +170,7 @@ def start_turn(
     None when the conversation is not this user's, or belongs to another establishment or
     jurisdiction: nothing is written then. The first question becomes the title. Without
     `documents` (documents.read), an answer's claims that cite a document are left out of its turn.
+    What a tool showed is in the turn as a marker only (`history_text`).
     """
     message_id = connection.execute(
         text(
@@ -185,7 +200,7 @@ def start_turn(
     rows = connection.execute(
         text(
             """
-            SELECT role, text, claims FROM ai.messages
+            SELECT role, text, claims, tool_parts FROM ai.messages
             WHERE conversation_id = :id AND id <> :message_id
             ORDER BY created_at DESC, id DESC
             LIMIT :limit
@@ -198,9 +213,8 @@ def start_turn(
         if row.role == Role.USER
         else Turn(
             Role.ASSISTANT,
-            " ".join(
-                claim["text"]
-                for claim in (row.claims if documents else without_documents(row.claims))
+            history_text(
+                row.tool_parts, row.claims if documents else without_documents(row.claims)
             ),
         )
         for row in reversed(rows)
@@ -216,6 +230,7 @@ def store_answer(
     reason: str | None,
     language: str | None,
     claims: Sequence[dict[str, Any]],
+    tool_parts: Sequence[dict[str, Any]] = (),
 ) -> None:
     """Store an answer in the user's conversation; nothing when it was deleted meanwhile (or is
     not the user's)."""
@@ -227,8 +242,9 @@ def store_answer(
                 RETURNING tenant_id, id
             )
             INSERT INTO ai.messages (tenant_id, conversation_id, role, kind, reason, language,
-                                     claims)
-            SELECT tenant_id, id, :role, :kind, :reason, :language, CAST(:claims AS jsonb)
+                                     claims, tool_parts)
+            SELECT tenant_id, id, :role, :kind, :reason, :language, CAST(:claims AS jsonb),
+                   CAST(:tool_parts AS jsonb)
             FROM turn
             """
         ),
@@ -240,5 +256,6 @@ def store_answer(
             "reason": reason,
             "language": language,
             "claims": json.dumps(list(claims)),
+            "tool_parts": json.dumps(list(tool_parts)),
         },
     )
