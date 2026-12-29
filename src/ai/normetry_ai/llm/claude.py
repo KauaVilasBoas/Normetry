@@ -1,6 +1,7 @@
 """Claude through the Anthropic SDK: the chat model, answering in claims, the rewrite model,
 turning a follow-up into a standalone question, and the inspection judge, giving one checklist
-item a verdict. All three use structured outputs.
+item a verdict. All three use structured outputs. The chat's planner picks tools in one tool-use
+call and is never sent a tool result.
 
 The answer comes back as JSON constrained by CLAIMS_SCHEMA and is streamed: each claim object is
 handed on as soon as it is complete, so the citation guard can check it while the rest is still
@@ -33,6 +34,10 @@ REFUSAL = "refusal"
 STOPPED = "Claude %s stopped with %s"
 # A rewrite needs little thought; low effort keeps it fast and cheap.
 REWRITE_EFFORT = "low"
+# Picking a tool by its description needs as little.
+PLANNER_EFFORT = "low"
+# The stop reason of a reply that ends with tool calls.
+TOOL_USE = "tool_use"
 # ponytail: the judge's effort is fixed at the model's default; make it a setting if the eval asks.
 JUDGE_EFFORT = "medium"
 
@@ -257,6 +262,55 @@ class ClaudeJudgeModel(_StructuredModel):
         reply, usage, stop_reason = await self._call(system, user, JUDGE_EFFORT, JUDGE_SCHEMA)
         _warn_if_stopped(self._model, stop_reason)
         return reply, usage
+
+
+class ClaudePlannerModel(_StructuredModel):
+    """The chat's planner (conversations/tools.py): one tool-use call that names the tools a
+    question needs. Its reply is only tool names and arguments; no tool result is ever sent back
+    to it, so there is no second call."""
+
+    def __init__(
+        self,
+        settings: AnswerSettings,
+        model: str,
+        max_tokens: int,
+        timeout_seconds: float,
+        client: anthropic.AsyncAnthropic | None = None,
+    ) -> None:
+        super().__init__(settings, model, max_tokens, client)
+        self._timeout = timeout_seconds
+
+    async def pick(
+        self, system: str, user: str, tools: list[dict[str, Any]]
+    ) -> tuple[list[tuple[str, dict[str, Any]]], Usage]:
+        """The (tool name, arguments) the model picked, in its order, and the call's Usage. Both
+        are untrusted: the caller acts only on names it offered. No pick when the reply was cut
+        short or refused (the call was still paid for). Raises ModelUnavailable."""
+        if self._client is None:
+            raise ModelUnavailable("no Anthropic API key")
+        try:
+            # tool_choice auto: forced tool use is refused by some models and drops thinking; the
+            # prompt says to always pick, and a reply with no pick is answered from the regulation.
+            message = await self._client.messages.create(
+                model=self._model,
+                max_tokens=self._max_tokens,
+                output_config={"effort": PLANNER_EFFORT},
+                system=system,
+                messages=[{"role": "user", "content": user}],
+                tools=tools,
+                tool_choice={"type": "auto"},
+                timeout=self._timeout,
+            )
+        except anthropic.AnthropicError as error:
+            raise _unavailable(error) from error
+        # max_tokens can cut a tool call's arguments short, so only a whole reply counts.
+        complete = message.stop_reason in (TOOL_USE, END_TURN)
+        picks = [
+            (block.name, dict(block.input))
+            for block in message.content
+            if complete and block.type == "tool_use"
+        ]
+        return picks, _usage(self._model, message.usage)
 
 
 def _request(

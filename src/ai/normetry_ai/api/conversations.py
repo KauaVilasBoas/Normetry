@@ -37,7 +37,7 @@ from normetry_ai.api.context import (
     establishment_context,
     request_context,
 )
-from normetry_ai.conversations import store
+from normetry_ai.conversations import store, tools
 from normetry_ai.conversations.rewrite import TextModel, Turn, standalone_question
 from normetry_ai.db import tenant_transaction
 from normetry_ai.llm.usage import Usage, UsageFeature, usage_recorder
@@ -54,7 +54,8 @@ _NOT_FOUND = "Conversation not found."
 
 
 class AnswerEvent(StrEnum):
-    """The SSE event names of an answer (chat-api.md): claims, then exactly one of the others."""
+    """The SSE event names of an answer (chat-api.md): what the tools showed (the events named
+    by `tools.PartType`), then claims, then exactly one of `done`, `refusal`, `unavailable`."""
 
     CLAIM = "claim"
     DONE = "done"
@@ -75,6 +76,10 @@ class Chat:
     rewrite_model: TextModel
     answer_settings: AnswerSettings
     conversation_settings: ConversationSettings
+    # The chat's read tools (ADR 018): the model that picks them and the way to the core's /mcp.
+    # Without either, every turn is answered from the regulation, as before.
+    planner: tools.PlannerModel | None = None
+    connect_tools: tools.Connect | None = None
 
 
 def get_engine(request: Request) -> Engine:
@@ -234,12 +239,15 @@ async def answer_turn(
     chat: Chat,
     retrieve: Retriever,
 ) -> AsyncGenerator[ServerSentEvent, None]:
-    """`claim` events, then one of `done`, `refusal` or `unavailable`.
+    """What the tools showed (`data`, `not_allowed`, `unavailable_data`), then `claim` events,
+    then one of `done`, `refusal` or `unavailable`.
 
-    The answer is stored before the final event, and also when the stream stops early (the
-    client went away): then with the claims sent so far.
+    The regulation pipeline runs unless the tool step showed something and the planner did not
+    also ask for it. The answer is stored before the final event, and also when the stream stops
+    early (the client went away): then with what was sent so far.
     """
     claims: list[dict[str, Any]] = []
+    shown: list[dict[str, Any]] = []  # the tool parts sent so far
     language: str | None = None
     ending: Answered | Refused | Unavailable | None = None
     try:
@@ -253,31 +261,47 @@ async def answer_turn(
         # The claims are written in the question's language, detected as retrieval detects it;
         # a citation keeps its chunk's, which can differ (BR and US corpora have one language).
         language = detect_language(question)
-        chunks = await anyio.to_thread.run_sync(retrieve, question, ctx)
-        events = answer(
+        # Awaited whole, not streamed: the MCP client's task group must not stay open across a
+        # yield of this generator.
+        step = await tools.tool_step(
             question,
-            chunks,
-            model=chat.claim_model,
-            settings=chat.answer_settings,
-            record_usage=_usage_recorder(engine, ctx, chat, UsageFeature.CHAT),
+            token=ctx.delegated_token,
+            connect=chat.connect_tools,
+            planner=chat.planner,
+            record_usage=_usage_recorder(engine, ctx, chat, UsageFeature.PLANNER),
         )
-        async with aclosing(events):
-            async for event in events:
-                if isinstance(event, Claim):
-                    claims.append(claim_json(event))
-                    # The stream also says the language, so a live claim gets its `lang`.
-                    yield ServerSentEvent(
-                        event=AnswerEvent.CLAIM, data={**claims[-1], "language": language}
-                    )
-                else:
-                    ending = event
+        for part in step.parts:
+            shown.append(part)
+            data = {key: value for key, value in part.items() if key != "type"}
+            yield ServerSentEvent(event=part["type"], data=data)
+        if step.search:
+            chunks = await anyio.to_thread.run_sync(retrieve, question, ctx)
+            events = answer(
+                question,
+                chunks,
+                model=chat.claim_model,
+                settings=chat.answer_settings,
+                record_usage=_usage_recorder(engine, ctx, chat, UsageFeature.CHAT),
+            )
+            async with aclosing(events):
+                async for event in events:
+                    if isinstance(event, Claim):
+                        claims.append(claim_json(event))
+                        # The stream also says the language, so a live claim gets its `lang`.
+                        yield ServerSentEvent(
+                            event=AnswerEvent.CLAIM, data={**claims[-1], "language": language}
+                        )
+                    else:
+                        ending = event
+        else:
+            ending = Answered()  # the records were the answer
     except Exception as error:
         # The type only: the message of a database error can carry the question.
         logger.error("Answer failed: %s", type(error).__name__)
         ending = Unavailable()
     finally:
         stored = await _store_answer_shielded(
-            engine, ctx, turn.conversation_id, ending, language, claims
+            engine, ctx, turn.conversation_id, ending, language, claims, shown
         )
         if not stored:  # the answer is lost, so the stream ends unavailable
             ending = Unavailable()
@@ -305,14 +329,25 @@ async def _store_answer_shielded(
     ending: Answered | Refused | Unavailable | None,
     language: str | None,
     claims: list[dict[str, Any]],
+    tool_parts: list[dict[str, Any]],
 ) -> bool:
     """Store the answer as it ended, in a worker thread; False when it could not be stored.
     Shielded: a cancelled stream (the client went away) still stores what it sent."""
-    kind, reason = _stored_as(ending, claims)
+    kind, reason = _stored_as(ending, bool(claims or tool_parts))
     with anyio.CancelScope(shield=True):
         try:
             await anyio.to_thread.run_sync(
-                partial(_store_answer, engine, ctx, conversation_id, kind, reason, language, claims)
+                partial(
+                    _store_answer,
+                    engine,
+                    ctx,
+                    conversation_id,
+                    kind,
+                    reason,
+                    language,
+                    claims,
+                    tool_parts,
+                )
             )
         except Exception as error:
             # The type only: the message of a database error can carry the question.
@@ -333,7 +368,7 @@ def _final_event(ending: Answered | Refused | Unavailable | None) -> ServerSentE
 
 
 def _stored_as(
-    ending: Answered | Refused | Unavailable | None, claims: list[dict[str, Any]]
+    ending: Answered | Refused | Unavailable | None, sent: bool
 ) -> tuple[store.MessageKind, str | None]:
     match ending:
         case Answered():
@@ -343,7 +378,7 @@ def _stored_as(
         case Unavailable():
             return store.MessageKind.UNAVAILABLE, None
     # Stopped early: what was sent is the answer, or nothing came at all.
-    return (store.MessageKind.ANSWER if claims else store.MessageKind.UNAVAILABLE), None
+    return (store.MessageKind.ANSWER if sent else store.MessageKind.UNAVAILABLE), None
 
 
 def _store_answer(
@@ -354,6 +389,7 @@ def _store_answer(
     reason: str | None,
     language: str | None,
     claims: list[dict[str, Any]],
+    tool_parts: list[dict[str, Any]],
 ) -> None:
     with tenant_transaction(engine, ctx.tenant_id) as connection:
         store.store_answer(
@@ -364,6 +400,7 @@ def _store_answer(
             reason=reason,
             language=language,
             claims=claims,
+            tool_parts=tool_parts,
         )
 
 

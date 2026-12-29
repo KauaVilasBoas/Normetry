@@ -1,6 +1,7 @@
 import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from functools import partial
 
 from aio_pika.abc import AbstractRobustConnection
 from fastapi import FastAPI
@@ -9,11 +10,17 @@ from sqlalchemy import Engine
 from normetry_ai import telemetry
 from normetry_ai.api import conversations, health
 from normetry_ai.api.auth import InternalTokenMiddleware
+from normetry_ai.conversations import tools
 from normetry_ai.db import check_runtime_role, create_db_engine
 from normetry_ai.ingestion.documents import BlobStore, DocumentWorker
 from normetry_ai.ingestion.sandbox import protect_service_process
 from normetry_ai.inspection.worker import InspectionWorker
-from normetry_ai.llm.claude import ClaudeClaimModel, ClaudeJudgeModel, ClaudeRewriteModel
+from normetry_ai.llm.claude import (
+    ClaudeClaimModel,
+    ClaudeJudgeModel,
+    ClaudePlannerModel,
+    ClaudeRewriteModel,
+)
 from normetry_ai.llm.embeddings import SentenceTransformerEmbedder
 from normetry_ai.llm.reranker import CrossEncoderReranker
 from normetry_ai.messaging import inspections
@@ -26,6 +33,7 @@ from normetry_ai.settings import (
     InspectionSettings,
     RetrievalSettings,
     Settings,
+    ToolSettings,
 )
 
 # langgraph pulls in langsmith, whose tracing would send prompts and documents to an outside
@@ -58,10 +66,11 @@ def create_app(
     *,
     answer_settings: AnswerSettings | None = None,
     conversation_settings: ConversationSettings | None = None,
+    tool_settings: ToolSettings | None = None,
 ) -> FastAPI:
     """Build the API. Raises pydantic's ValidationError when the internal token is missing or
-    short, and ValueError when the rewrite model has no price (the lifespan raises it too for the
-    inspection judge, when the consumers start).
+    short, and ValueError when the rewrite or planner model has no price (the lifespan raises it
+    too for the inspection judge, when the consumers start).
 
     Run with: uv run uvicorn normetry_ai.api:create_app --factory
     """
@@ -69,6 +78,7 @@ def create_app(
         settings = Settings()
     answer_settings = answer_settings or AnswerSettings()
     conversation_settings = conversation_settings or ConversationSettings()
+    tool_settings = tool_settings or ToolSettings()
     chat = conversations.Chat(
         claim_model=ClaudeClaimModel(answer_settings),
         rewrite_model=ClaudeRewriteModel(
@@ -78,6 +88,19 @@ def create_app(
         ),
         answer_settings=answer_settings,
         conversation_settings=conversation_settings,
+        planner=ClaudePlannerModel(
+            answer_settings,
+            tool_settings.planner_model,
+            tool_settings.planner_max_tokens,
+            tool_settings.planner_timeout_seconds,
+        ),
+        # Without the core's address (NORMETRY_CORE_URL) the chat has no tools.
+        connect_tools=tool_settings.core_url
+        and partial(
+            tools.connect,
+            tool_settings.core_url,
+            timeout_seconds=tool_settings.tools_timeout_seconds,
+        ),
     )
 
     @asynccontextmanager
