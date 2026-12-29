@@ -314,7 +314,7 @@ None of this is built yet. The plan:
 
 ## Engineering decisions
 
-These four decisions shape the rest of the system. The other twelve records (the YARP gateway, the outbox, hand-written retrieval, the embedding model, the CQRS dispatcher, chat quotas, the SPA, permissions, the inspection checklist, the broker users, MCP access and the permission store) are in [`docs/adr/`](docs/adr/).
+These four decisions shape the rest of the system. The other thirteen records (the YARP gateway, the outbox, hand-written retrieval, the embedding model, the CQRS dispatcher, chat quotas, the SPA, permissions, the inspection checklist, the broker users, MCP access, the permission store and the audit trail) are in [`docs/adr/`](docs/adr/).
 
 | ADR | Decision | Why | Trade-off |
 |---|---|---|---|
