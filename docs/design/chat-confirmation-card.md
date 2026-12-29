@@ -321,6 +321,13 @@ It is a new row in the AI agents group, after "List establishments".
    - a hold on Confirm after a quota refusal;
    - hiding Confirm up front from `/me` (the core's 403 decides);
    - the inspection's live progress inside the card.
+7. **As built:**
+   - `RecordBlock` has a third optional prop, `busy`, which sets `aria-busy` on the group (§8);
+   - the cards are read when a conversation's first card is drawn, so a conversation without cards asks the core nothing, and again when a live `proposal` part arrives;
+   - a stored card says nothing as it loads. Once it has shown as pending, what the user's own press leads to (confirmed, cancelled, a refusal), its expiry and a status another tab gave it are said, as for a live card;
+   - a status the web does not know reads "This action is no longer available.";
+   - the notice's link or "Try again" takes a line of its own below 640px and sits on the right from 640px;
+   - a note stays through the next press and goes when that press is answered.
 
 ## 14. What must not be done
 
