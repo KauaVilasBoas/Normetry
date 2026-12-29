@@ -49,8 +49,7 @@ internal sealed class PendingActionConfiguration : IEntityTypeConfiguration<Pend
             .HasPrincipalKey(establishment => new { establishment.TenantId, establishment.Id })
             .OnDelete(DeleteBehavior.Restrict);
 
-        // A user's cards of one conversation, oldest first; its prefix serves the user's count
-        // of pending ones.
+        // A user's cards of one conversation, oldest first.
         builder.HasIndex(action => new
         {
             action.TenantId,
@@ -58,5 +57,15 @@ internal sealed class PendingActionConfiguration : IEntityTypeConfiguration<Pend
             action.ConversationId,
             action.CreatedAt,
         });
+        // The count of a user's pending ones that have not expired, taken under the proposal
+        // lock on every proposal: decided rows, which only pile up, stay out of it.
+        builder
+            .HasIndex(action => new
+            {
+                action.TenantId,
+                action.UserSub,
+                action.ExpiresAt,
+            })
+            .HasFilter($"status = {pending}");
     }
 }
