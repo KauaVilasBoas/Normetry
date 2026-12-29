@@ -368,11 +368,20 @@ public sealed class McpServerTests : IAsyncDisposable
         var target = await TestTenants.NewTargetAsync(db, indexed: false);
         var dataOnly = Guid.NewGuid().ToString();
         await TestTenants.GrantAsync(db, target.Tenant, dataOnly, Permissions.Establishments.Read);
+        // The tool's own permission without the permission of the data it reads.
+        var mcpOnly = Guid.NewGuid().ToString();
+        await TestTenants.GrantAsync(
+            db,
+            target.Tenant,
+            mcpOnly,
+            [.. Permissions.All.Except([Permissions.Establishments.Read])]
+        );
         (string Token, string[] Allowed)[] callers =
         [
             (Token(target.Tenant, target.Owner), [.. AllTools().Except([Describe])]),
             (Token(Guid.Parse(ApiFactory.TenantA), ApiFactory.BistroManager), []),
             (Token(target.Tenant, dataOnly), []),
+            (Token(target.Tenant, mcpOnly), [.. ProbeTools.Names]),
             (Token(target.Tenant, Guid.NewGuid().ToString()), []),
         ];
         var registered = api
