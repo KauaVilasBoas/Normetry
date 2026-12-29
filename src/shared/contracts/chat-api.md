@@ -89,7 +89,7 @@ The chat can show the organization's own records, read from the core through its
 |---|---|---|
 | `data` | `id`, `tool`, `title`, `result` | what one tool call returned |
 | `not_allowed` | `tool`, `title` | the question needs a tool that exists and the user's profiles do not allow; nothing was read |
-| `unavailable_data` | `tool`, `title` | the tool was called and its result cannot be shown: the call failed or timed out, the core refused the arguments, or the result was not JSON or was too large |
+| `unavailable_data` | `tool`, `title` | the tool was called and its result cannot be shown: the call failed or timed out, the core refused the arguments, the result was not JSON or was too large, or the turn's time for its tools ran out before the call finished |
 | `claim` | `text`, `citations` | a [claim](#claim), the same object as in `claims` |
 
 ```json
@@ -212,6 +212,7 @@ Order within one stream: `data` and `unavailable_data` events (one per tool call
 
 - A turn whose question the records answer has only record events and ends with `done`: the regulation is not searched, so there is no claim and no refusal.
 - A turn that also needs the regulation, or for which no tool was picked, runs the cited answer as before, after the record events if there are any. Its `refusal` or `unavailable` then ends the stream, and the record events before it stand.
+- The tools of one turn share one deadline (10 seconds by default, `NORMETRY_TOOLS_STEP_TIMEOUT_SECONDS`), so they delay the cited answer by that much at most. When it passes, the records already read are sent as `data`, every picked call that did not finish is `unavailable_data`, and the `not_allowed` notices are sent as usual. If it passes before any tool was picked, the turn is the cited answer alone.
 - When the tools cannot be used at all (the core does not answer, the message carries no delegated token, the planner model failed), the turn is the cited answer alone, exactly as before tools existed. No event says so.
 
 The question is stored before the stream starts, and the answer just before the final event. If the client goes away mid-stream, the answer is stored with the parts sent so far, as `kind: "answer"` (or `unavailable` if none came), so reopening the conversation shows what was stored. If the answer itself cannot be stored, the stream ends with `unavailable`: what was sent before it stands, but the conversation will not show it.

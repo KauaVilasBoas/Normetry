@@ -13,6 +13,7 @@ from typing import Any
 from uuid import UUID, uuid4
 from xml.sax.saxutils import unescape
 
+import anyio
 import httpx2
 from azure.core.exceptions import ResourceNotFoundError
 from mcp import Client
@@ -222,14 +223,18 @@ class FakePlanner:
     """A PlannerModel that picks the given (tool name, arguments) whatever it is asked, or fails;
     `calls` holds each call's system prompt, user message and tools."""
 
-    def __init__(self, *picks: tuple[str, dict[str, Any]], fail: bool = False) -> None:
-        self.picks, self.fail = list(picks), fail
+    def __init__(
+        self, *picks: tuple[str, dict[str, Any]], fail: bool = False, hang: bool = False
+    ) -> None:
+        self.picks, self.fail, self.hang = list(picks), fail, hang
         self.calls: list[tuple[str, str, list[dict[str, Any]]]] = []
 
     async def pick(
         self, system: str, user: str, tools: list[dict[str, Any]]
     ) -> tuple[list[tuple[str, dict[str, Any]]], Usage]:
         self.calls.append((system, user, tools))
+        if self.hang:
+            await anyio.sleep_forever()
         if self.fail:
             raise ModelUnavailable("overloaded")
         return self.picks, PLANNED
@@ -251,8 +256,9 @@ class FakeCore:
     `results` maps each tool the caller may use to the text it returns, or to a function (its
     signature is the tool's input schema); `denied` names the tools that exist and the caller's
     profile does not allow, which only `describe_capabilities` shows. A request without the
-    expected bearer token gets 401, and `down` refuses every connection. `requests` holds every
-    HTTP request made, `calls` the (name, arguments) of every tool call but the catalog's.
+    expected bearer token gets 401, `down` refuses every connection and `hang` never answers.
+    `requests` holds every HTTP request made, `calls` the (name, arguments) of every tool call
+    but the catalog's.
     """
 
     def __init__(
@@ -263,12 +269,13 @@ class FakeCore:
         token: str = DELEGATED_TOKEN,
         capabilities: str | None = None,
         down: bool = False,
+        hang: bool = False,
         timeout_seconds: float = 5,
     ) -> None:
         self.results = (
             {"list_establishments": json.dumps(ESTABLISHMENTS)} if results is None else results
         )
-        self.denied, self.token, self.down = denied, token, down
+        self.denied, self.token, self.down, self.hang = denied, token, down, hang
         self.capabilities, self.timeout_seconds = capabilities, timeout_seconds
         self.requests: list[httpx2.Request] = []
 
@@ -337,6 +344,8 @@ class _CoreTransport(httpx2.AsyncBaseTransport):
 
     async def handle_async_request(self, request: httpx2.Request) -> httpx2.Response:
         self.core.requests.append(request)
+        if self.core.hang:
+            await anyio.sleep_forever()
         if self.core.down:
             raise httpx2.ConnectError("connection refused", request=request)
         if request.headers.get("authorization") != f"Bearer {self.core.token}":
