@@ -69,3 +69,26 @@ export function useFieldErrorFocus(field: RefObject<HTMLElement | null>) {
 
   return { fieldError: error?.text, setFieldError };
 }
+
+/**
+ * A scroller's content overflows it, so it needs a tab stop to scroll with the keyboard; one that
+ * fits gets none. `scroller` goes on the scrolling element, which is measured as it is laid out
+ * and again whenever its size changes.
+ */
+export function useOverflows<T extends HTMLElement>() {
+  const [element, scroller] = useState<T | null>(null);
+  const [overflows, setOverflows] = useState(false);
+
+  useEffect(() => {
+    if (!element) return;
+    const observer = new ResizeObserver(() =>
+      setOverflows(
+        element.scrollHeight > element.clientHeight || element.scrollWidth > element.clientWidth,
+      ),
+    );
+    observer.observe(element);
+    return () => observer.disconnect();
+  }, [element]);
+
+  return { scroller, overflows };
+}
