@@ -71,9 +71,26 @@ export const severities = { critical: "critical", major: "major", minor: "minor"
 /** A chat citation's `sourceType` (`chat-api.md`). */
 export const sourceTypes = { regulation: "regulation", document: "document" } as const;
 
-/** The events of an answer stream (`chat-api.md`, Stream); every stream ends with one but `claim`. */
-export const answerEvents = {
+/**
+ * An answer part's `type` (`chat-api.md`, Parts): a claim, or the organization's records (what a
+ * tool returned, a tool the user's profiles do not allow, a result that cannot be shown).
+ */
+export const partTypes = {
   claim: "claim",
+  data: "data",
+  notAllowed: "not_allowed",
+  unavailableData: "unavailable_data",
+} as const;
+
+/** The tools whose `result` has its own renderer; any other gets the generic one. */
+export const tools = { listEstablishments: "list_establishments" } as const;
+
+/**
+ * The events of an answer stream (`chat-api.md`, Stream): one per part, named by its type, then
+ * exactly one of the others.
+ */
+export const answerEvents = {
+  ...partTypes,
   done: "done",
   refusal: "refusal",
   unavailable: "unavailable",

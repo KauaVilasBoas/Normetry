@@ -345,6 +345,34 @@ export const copy = {
     deleted: "Conversation deleted.",
     rateLimitedTitle: "Too many requests right now.",
     rateLimitedBody: "Try again {when}.",
+    /**
+     * The organization's own records in an answer: a block's label, the title of one whose tool
+     * sent none, its snapshot footer, the line past the row cap and what the live region says.
+     */
+    recordsLabel: "Your organization's records",
+    recordsUntitled: "Records",
+    recordsReadAt: "Read {when}. These records may have changed since.",
+    recordsTruncated: "Showing the first {shown} of {count}.",
+    recordsArrived: "Your organization's records: {title}.",
+    recordsRowsOne: "1 row",
+    recordsRowsOther: "{count} rows",
+    recordsEmpty: "Nothing to show.",
+    recordsYes: "Yes",
+    recordsNo: "No",
+    recordsNoValue: "No value",
+    establishmentsColumn: "Establishment",
+    establishmentsType: "Type",
+    establishmentsJurisdiction: "Jurisdiction",
+    /** Under the name below 640px, where the two columns are hidden. */
+    establishmentsMeta: "{type} · {jurisdiction}",
+    establishmentsCountOne: "1 establishment",
+    establishmentsCountOther: "{count} establishments",
+    establishmentsEmpty: "No establishments to show.",
+    notAllowedTitle: "Your profile doesn't allow “{title}”.",
+    notAllowedBody: "An administrator can change that in Settings › Profiles.",
+    recordsUnavailableTitle: "“{title}” isn't available right now.",
+    recordsUnavailableBody:
+      "Your organization's records couldn't be read. Ask again in a few minutes.",
   },
   quota: {
     remaining: "{remaining} of {limit} messages left today",

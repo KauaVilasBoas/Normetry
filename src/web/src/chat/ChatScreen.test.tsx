@@ -1000,3 +1000,486 @@ describe("conversation list", () => {
     );
   });
 });
+
+describe("the organization's records", () => {
+  const listed = [
+    { id: "e-1", name: "Cantina Aurora", type: "Restaurant", jurisdiction: "BR" },
+    { id: "e-2", name: "Harbor Grill", type: "Restaurant", jurisdiction: "US" },
+    { id: "e-3", name: "Bistro Lumière", type: "Pharmacy", jurisdiction: "EU" },
+    { id: "e-4", name: "Padaria Sol", type: "Bakery", jurisdiction: "PT" },
+  ];
+  const tool = { tool: "list_establishments", title: "List establishments" };
+  const records = (result: unknown, overrides: object = {}) => ({
+    id: "p-1",
+    ...tool,
+    result,
+    ...overrides,
+  });
+  const findings = { tool: "latest_findings", title: "Latest findings" };
+  const refusalLine = `There isn't enough basis in ${regulation} to answer this question.`;
+  const snapshot = "Read Dec 29, 2026, 3:42 PM. These records may have changed since.";
+
+  const block = (title = tool.title) =>
+    screen.findByRole("group", { name: `Your organization's records ${title}` });
+  const answer = () => within(messages()).getAllByRole("listitem")[1];
+  const announced = () =>
+    [...document.querySelectorAll("[aria-live='polite'] p")].map((line) => line.textContent);
+
+  /** A saved conversation whose answer has these stored parts, created at 3:42 PM local time. */
+  function openStored(parts: unknown[], { kind = "answer", width = 1280 } = {}) {
+    const message = { ...answered([]), kind, parts, createdAt: "2026-12-29T15:42:00" };
+    return renderChat(
+      {
+        "/ai/conversations": { body: [summary("c-1")] },
+        "/ai/conversations/c-1": { body: { ...summary("c-1"), messages: [asked, message] } },
+      },
+      { path: "/conversations/c-1", width },
+    );
+  }
+
+  /** Lays every scroller out with this content height (jsdom measures nothing: 0 fits). */
+  function layOut(scrollHeight: number) {
+    vi.spyOn(Element.prototype, "scrollHeight", "get").mockReturnValue(scrollHeight);
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        private readonly onResize: () => void;
+        constructor(onResize: () => void) {
+          this.onResize = onResize;
+        }
+        observe() {
+          this.onResize();
+        }
+        unobserve() {}
+        disconnect() {}
+      },
+    );
+  }
+
+  describe("in a live answer", () => {
+    it("shows the establishments before the claims, says them and adds no tab stop", async () => {
+      layOut(0);
+      const { stream, routes } = newConversation();
+      renderChat(routes);
+      await ask();
+      expect(within(messages()).getByText(`Checking ${regulation}…`)).toBeVisible();
+
+      stream.send("data", records(listed));
+
+      const group = await block();
+      expect(within(messages()).queryByText(`Checking ${regulation}…`)).toBeNull();
+      expect(answer()).toHaveAttribute("aria-busy", "true");
+      expect(group).toHaveClass("bg-inset", "motion-safe:animate-fade-in");
+      expect(group).toHaveAccessibleDescription(
+        /^Read .+, \d{4}, .+\. These records may have changed since\.$/,
+      );
+      expect(group.querySelector("svg.lucide-database")).toHaveAttribute("aria-hidden", "true");
+      expect(within(group).getByText("4 establishments")).toBeVisible();
+      const table = within(group).getByRole("table", { name: "List establishments" });
+      expect(
+        within(table)
+          .getAllByRole("columnheader")
+          .map((th) => th.textContent),
+      ).toEqual(["Establishment", "Type", "Jurisdiction"]);
+      expect(
+        within(table)
+          .getAllByRole("row")
+          .slice(1)
+          .map((row) =>
+            within(row)
+              .getAllByRole("cell")
+              .map((cell) => cell.textContent),
+          ),
+      ).toEqual([
+        ["Restaurant", "Brazil"],
+        ["Restaurant", "United States"],
+        ["Pharmacy", "European Union"],
+        ["Bakery", "PT"],
+      ]);
+      expect(within(table).getAllByRole("rowheader")[0]).toHaveTextContent(/^Cantina Aurora/);
+      expect(group).not.toHaveTextContent("e-1");
+      expect(group.querySelector("[tabindex], a, button")).toBeNull();
+      await expectNoAxeViolations();
+
+      stream.send("claim", claim1);
+      stream.send("done", {});
+
+      expect(
+        await within(messages()).findByRole("button", {
+          name: "View source · Annex II, Chapter IX",
+        }),
+      ).toBeVisible();
+      expect(answer().textContent.indexOf("List establishments")).toBeLessThan(
+        answer().textContent.indexOf(claim1.text),
+      );
+      await waitFor(() => expect(announced()).toContain("Answer complete."));
+      expect(announced()).toEqual([
+        `Checking ${regulation}…`,
+        "Your organization's records: List establishments.",
+        "4 establishments",
+        claim1.text,
+        "Answer complete.",
+      ]);
+      expect(await composer()).toHaveFocus();
+      await expectNoAxeViolations();
+    });
+
+    it("holds a block behind a claim that is still revealing", async () => {
+      const { stream, routes } = newConversation();
+      renderChat(routes);
+      await ask();
+
+      stream.send("claim", claim1);
+      stream.send("data", records(listed));
+
+      expect(await within(messages()).findByText(claim1.text)).toBeInTheDocument();
+      expect(screen.queryByRole("group", { name: /List establishments/ })).toBeNull();
+      const group = await block();
+      expect(answer().textContent.indexOf(claim1.text)).toBeLessThan(
+        answer().textContent.indexOf("List establishments"),
+      );
+      expect(group.parentElement).toHaveClass("mt-4");
+    });
+
+    it("takes records alone as a complete answer", async () => {
+      const { stream, routes } = newConversation();
+      renderChat(routes);
+      await ask();
+
+      stream.send("data", records(listed.slice(0, 1)));
+      stream.send("done", {});
+
+      expect(within(await block()).getByText("1 establishment")).toBeVisible();
+      await waitFor(() => expect(answer()).toHaveAttribute("aria-busy", "false"));
+      expect(within(messages()).queryByText(refusalLine)).toBeNull();
+      expect(announced()).toEqual([
+        `Checking ${regulation}…`,
+        "Your organization's records: List establishments.",
+        "1 establishment",
+        "Answer complete.",
+      ]);
+    });
+
+    it("takes a notice alone as a complete answer, said once and with nothing to press", async () => {
+      const { stream, routes } = newConversation();
+      renderChat(routes);
+      await ask();
+
+      stream.send("not_allowed", findings);
+      stream.send("done", {});
+
+      const title = await within(messages()).findByText(
+        "Your profile doesn't allow “Latest findings”.",
+      );
+      expect(title).toBeVisible();
+      expect(
+        within(messages()).getByText("An administrator can change that in Settings › Profiles."),
+      ).toBeVisible();
+      await waitFor(() => expect(answer()).toHaveAttribute("aria-busy", "false"));
+      expect(answer().querySelector("svg.lucide-lock")).toHaveAttribute("aria-hidden", "true");
+      expect(answer().querySelector("a, button, [tabindex], [role='status'], [role='alert']")).toBe(
+        null,
+      );
+      expect(within(messages()).queryByText(refusalLine)).toBeNull();
+      expect(announced()).toEqual([
+        `Checking ${regulation}…`,
+        "Your profile doesn't allow “Latest findings”.",
+        "An administrator can change that in Settings › Profiles.",
+        "Answer complete.",
+      ]);
+      await expectNoAxeViolations();
+    });
+
+    it("shows both notices above the claims, 16px apart", async () => {
+      const { stream, routes } = newConversation();
+      renderChat(routes, { width: 1280 });
+      mockViewport(1280, { reducedMotion: true });
+      await ask();
+
+      stream.send("unavailable_data", tool);
+      stream.send("not_allowed", findings);
+      stream.send("claim", claim1);
+      stream.send("claim", claim2);
+      stream.send("done", {});
+
+      const unavailable = await within(messages()).findByText(
+        "“List establishments” isn't available right now.",
+      );
+      expect(
+        within(messages()).getByText(
+          "Your organization's records couldn't be read. Ask again in a few minutes.",
+        ),
+      ).toBeVisible();
+      expect(answer().querySelector("svg.lucide-circle-alert")).not.toBeNull();
+      const second = await within(messages()).findByText(claim2.text);
+      const slots = [...unavailable.closest(".bg-inset")!.parentElement!.parentElement!.children];
+      expect(slots.map((slot) => slot.className)).toEqual(["", "mt-4", "mt-4", "mt-3"]);
+      expect(slots[3]).toContainElement(second);
+      expect(announced()).toEqual(
+        expect.arrayContaining([
+          "“List establishments” isn't available right now.",
+          "Your organization's records couldn't be read. Ask again in a few minutes.",
+        ]),
+      );
+      await expectNoAxeViolations();
+    });
+
+    it("keeps the records above a refusal that comes after them", async () => {
+      const { stream, routes } = newConversation();
+      renderChat(routes);
+      await ask();
+
+      stream.send("data", records(listed));
+      stream.send("refusal", { reason: "low_score" });
+
+      const refusal = await within(messages()).findByText(refusalLine);
+      const group = await block();
+      expect(group.compareDocumentPosition(refusal)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+      expect(within(messages()).queryByRole("button")).toBeNull();
+      expect(announced()).toContain(refusalLine);
+      expect(announced()).not.toContain("Answer complete.");
+    });
+  });
+
+  describe("in a reopened conversation", () => {
+    it("shows the parts as stored, in order, with their time, saying and fetching nothing", async () => {
+      const fetch = openStored([
+        { type: "data", ...records(listed) },
+        { type: "chart", ...tool, result: [{ name: "Not drawn" }] },
+        { type: "not_allowed", ...findings },
+        { type: "claim", ...claim1 },
+      ]);
+
+      const group = await block();
+      expect(group).toHaveAccessibleDescription(snapshot);
+      expect(group).not.toHaveClass("motion-safe:animate-fade-in");
+      const notice = within(messages()).getByText("Your profile doesn't allow “Latest findings”.");
+      const claim = within(messages()).getByText(claim1.text);
+      expect(group.compareDocumentPosition(notice)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+      expect(notice.compareDocumentPosition(claim)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+      expect(screen.queryByText("Not drawn")).toBeNull();
+      expect(within(messages()).queryByText(refusalLine)).toBeNull();
+      expect(announced()).toEqual([]);
+      expect([...new Set(fetch.mock.calls.map(([url]) => url))].sort()).toEqual([
+        "/api/ai/conversations",
+        "/api/ai/conversations/c-1",
+        "/api/chat/quota",
+        "/api/establishments",
+        "/api/me",
+      ]);
+      await expectNoAxeViolations();
+    });
+
+    it("renders from the parts, not from the claims beside them", async () => {
+      const message = { ...answered([claim1, claim2]), parts: [{ type: "claim", ...claim2 }] };
+      renderChat(
+        { "/ai/conversations/c-1": { body: { ...summary("c-1"), messages: [asked, message] } } },
+        { path: "/conversations/c-1" },
+      );
+
+      expect(await screen.findByText(claim2.text)).toBeVisible();
+      expect(screen.queryByText(claim1.text)).toBeNull();
+    });
+
+    it("keeps the records above a stored answer that then failed", async () => {
+      openStored([{ type: "data", ...records(listed) }], { kind: "unavailable" });
+
+      const group = await block();
+      const failure = within(messages()).getByText("The assistant is unavailable right now.");
+      expect(group.compareDocumentPosition(failure)).toBe(Node.DOCUMENT_POSITION_FOLLOWING);
+      expect(failure.closest(".border-t")).toHaveClass("mt-4", "border-inset", "pt-4");
+      expect(within(messages()).queryByRole("button")).toBeNull();
+    });
+
+    it("moves type and jurisdiction under the name below 640px", async () => {
+      openStored([{ type: "data", ...records(listed) }], { width: 360 });
+
+      const table = within(await block()).getByRole("table", { name: "List establishments" });
+      const [name] = within(table).getAllByRole("rowheader");
+      // The name takes the width that is left and wraps inside it: no horizontal scroll.
+      expect(name).toHaveClass("w-full", "max-w-0");
+      expect(within(name).getByText("Cantina Aurora")).toHaveClass("min-w-0", "wrap-break-word");
+      expect(within(name).getByText("Restaurant · Brazil")).toHaveClass("block", "sm:hidden");
+      for (const cell of [
+        ...within(table).getAllByRole("columnheader").slice(1),
+        ...within(table).getAllByRole("cell"),
+      ])
+        expect(cell).toHaveClass("hidden", "sm:table-cell");
+      expect(table).toHaveClass("w-full");
+      await expectNoAxeViolations();
+    });
+
+    it("says there are no establishments when the result is empty", async () => {
+      openStored([{ type: "data", ...records([{ id: "e-9" }, { name: " " }]) }]);
+
+      const group = await block();
+      expect(within(group).getByText("No establishments to show.")).toBeVisible();
+      expect(within(group).queryByRole("table")).toBeNull();
+      expect(group).not.toHaveTextContent(/\d establishments?/);
+      expect(group).toHaveAccessibleDescription(snapshot);
+      await expectNoAxeViolations();
+    });
+
+    it("draws 100 rows of a longer result in a scroller that takes a tab stop", async () => {
+      layOut(4000);
+      const many = Array.from({ length: 130 }, (_, index) => ({
+        id: `e-${index}`,
+        name: `Cantina ${index + 1}`,
+        type: "Restaurant",
+        jurisdiction: "BR",
+      }));
+      openStored([{ type: "data", ...records(many) }]);
+
+      const group = await block();
+      expect(within(group).getByText("130 establishments")).toBeVisible();
+      expect(within(group).getAllByRole("rowheader")).toHaveLength(100);
+      expect(within(group).getByText("Showing the first 100 of 130.")).toBeVisible();
+      const scroller = within(group).getByRole("table").parentElement!;
+      await waitFor(() => expect(scroller).toHaveAttribute("tabindex", "0"));
+      expect(scroller).toHaveClass("max-h-80", "overflow-auto", "focus-visible:-outline-offset-2");
+      expect(scroller).toContainElement(within(group).getByText("Showing the first 100 of 130."));
+      expect(within(group).getByRole("table").querySelector("thead")).toHaveClass(
+        "sticky",
+        "top-0",
+        "bg-inset",
+      );
+      await expectNoAxeViolations();
+    });
+
+    it("draws an unknown tool's rows as a table of at most six readable columns", async () => {
+      const expiring = [
+        {
+          id: "d-1",
+          document_id: "d-1",
+          establishmentId: "e-1",
+          title: "Cold holding SOP",
+          days_left: 12,
+          expired: false,
+          reviewer: null,
+          tags: ["haccp", "cold"],
+          versionNumber: 3,
+          notes: "Seventh column",
+        },
+        { id: "d-2", title: "Pest control contract", days_left: 0, expired: true },
+      ];
+      openStored([
+        {
+          type: "data",
+          id: "p-2",
+          tool: "expiring_documents",
+          title: "Expiring documents",
+          result: expiring,
+        },
+      ]);
+
+      const group = await block("Expiring documents");
+      expect(within(group).getByText("2 rows")).toBeVisible();
+      const table = within(group).getByRole("table", { name: "Expiring documents" });
+      expect(
+        within(table)
+          .getAllByRole("columnheader")
+          .map((th) => th.textContent),
+      ).toEqual(["Title", "Days left", "Expired", "Reviewer", "Tags", "Version number"]);
+      expect(
+        within(table)
+          .getAllByRole("row")
+          .slice(1)
+          .map((row) =>
+            within(row)
+              .getAllByRole("cell")
+              .map((cell) => cell.textContent),
+          ),
+      ).toEqual([
+        ["Cold holding SOP", "12", "No", "—No value", '["haccp","cold"]', "3"],
+        ["Pest control contract", "0", "Yes", "—No value", "—No value", "—No value"],
+      ]);
+      expect(within(table).getAllByText("No value")[0]).toHaveClass("sr-only");
+      expect(within(table).getAllByRole("cell")[0]).toHaveClass("max-w-60", "wrap-break-word");
+      expect(group).not.toHaveTextContent("d-1");
+      expect(group).not.toHaveTextContent("Seventh column");
+      await expectNoAxeViolations();
+    });
+
+    it("draws an unknown tool's object as a description list, without its ids", async () => {
+      const result = { id: "f-1", findingId: "f-1", openFindings: 4, last_run: "2026-12-01" };
+      openStored([{ type: "data", id: "p-3", ...findings, result }]);
+
+      const group = await block("Latest findings");
+      expect(
+        within(group)
+          .getAllByRole("term")
+          .map((term) => term.textContent),
+      ).toEqual(["Open findings", "Last run"]);
+      expect(
+        within(group)
+          .getAllByRole("definition")
+          .map((value) => value.textContent),
+      ).toEqual(["4", "2026-12-01"]);
+      expect(group).not.toHaveTextContent("f-1");
+      expect(group).not.toHaveTextContent(/\d rows?/);
+      await expectNoAxeViolations();
+    });
+
+    it.each([
+      [
+        "a list of values",
+        ["Sop", 3, true, null, { a: 1 }],
+        ["Sop", "3", "Yes", "—No value", '{"a":1}'],
+      ],
+      ["one value", "Up to date", undefined],
+      ["an empty list", [], undefined],
+      ["an empty object", {}, undefined],
+      ["nothing", null, undefined],
+    ])("draws an unknown tool's result that is %s", async (_shape, result, items) => {
+      openStored([{ type: "data", id: "p-4", ...findings, result }]);
+
+      const group = await block("Latest findings");
+      if (items) {
+        expect(
+          within(group)
+            .getAllByRole("listitem")
+            .map((item) => item.textContent),
+        ).toEqual(items);
+        expect(within(group).getByText("5 rows")).toBeVisible();
+      } else {
+        expect(
+          within(group).getByText(result === "Up to date" ? "Up to date" : "Nothing to show."),
+        ).toBeVisible();
+        expect(group.querySelector("table, ul, dl")).toBeNull();
+      }
+    });
+
+    it("shows markup, links and odd keys from a tool as plain text", async () => {
+      const html = "<img src=x onerror=alert(1)>";
+      const url = "https://example.com/records";
+      const title = `<b>Listed</b> ${url}`;
+      openStored([
+        {
+          type: "data",
+          id: "p-5",
+          tool: "list_establishments",
+          title,
+          result: [{ name: html, type: "constructor", jurisdiction: "__proto__" }],
+        },
+        { type: "data", id: "p-6", tool: "links", title: "Links", result: [{ [html]: url }] },
+        { type: "not_allowed", tool: "links", title },
+        { type: "unavailable_data", tool: "links", title: " " },
+      ]);
+
+      const group = await block(title);
+      expect(within(group).getByRole("rowheader")).toHaveTextContent(html);
+      expect(
+        within(group)
+          .getAllByRole("cell")
+          .map((cell) => cell.textContent),
+      ).toEqual(["constructor", "__proto__"]);
+      const links = await block("Links");
+      expect(within(links).getByRole("columnheader")).toHaveTextContent(html);
+      expect(within(links).getByRole("cell")).toHaveTextContent(url);
+      expect(within(messages()).getByText(`Your profile doesn't allow “${title}”.`)).toBeVisible();
+      expect(within(messages()).getByText("“Records” isn't available right now.")).toBeVisible();
+      expect(answer().querySelector("a, img, b, [href], [src], [onerror]")).toBeNull();
+      await expectNoAxeViolations();
+    });
+  });
+});

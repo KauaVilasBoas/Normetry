@@ -1,13 +1,14 @@
 import { CircleAlert, FileText, SearchX, WifiOff, type LucideIcon } from "lucide-react";
 import type { ReactNode } from "react";
-import type { Citation, Claim } from "../api/chat";
-import { sourceTypes } from "../api/contract";
+import type { AnswerPart, Citation } from "../api/chat";
+import { partTypes, sourceTypes } from "../api/contract";
 import { copy, format } from "../copy";
 import { LogoMark } from "../ui/Logo";
 import { media, useMediaQuery } from "../ui/media";
 import { Button, CitationChip, Spinner } from "../ui/primitives";
 import { answering, chipId, type Turn } from "./answers";
 import { useWordReveal } from "./conversation";
+import { RecordNotice, RecordPart } from "./RecordPart";
 
 export const SOURCE_PANEL_ID = "source-panel";
 
@@ -31,12 +32,12 @@ export function Answer({
   onRetry,
   retryCosts,
 }: AnswerProps) {
-  const claims = turn.claims.length > 0 && (
-    <Claims
+  const parts = turn.parts.length > 0 && (
+    <Parts
       key={turn.attempt}
-      claims={turn.claims}
+      parts={turn.parts}
       language={turn.language}
-      reveal={turn.live}
+      live={turn.live}
       openCitationId={openCitationId}
       onOpenSource={onOpenSource}
     />
@@ -60,6 +61,17 @@ export function Answer({
     <SystemMessage icon={icon} line={line} hint={hint} alert={turn.live} action={retry} />
   );
 
+  // What ended the turn, under the parts that came before it.
+  const withParts = (message: ReactNode) =>
+    parts ? (
+      <>
+        {parts}
+        <div className="mt-4 border-t border-inset pt-4">{message}</div>
+      </>
+    ) : (
+      message
+    );
+
   const checking = (
     <p className="flex items-center gap-2 text-body text-text-secondary">
       <Spinner surface="elevated" />
@@ -73,10 +85,10 @@ export function Answer({
       body = checking;
       break;
     case "streaming":
-      // Still checking until the first claim; then a lone spinner under the last one.
-      body = claims ? (
+      // Still checking until the first part of any kind; then a lone spinner under the last one.
+      body = parts ? (
         <>
-          {claims}
+          {parts}
           <span className="mt-3 block">
             <Spinner surface="elevated" />
           </span>
@@ -86,7 +98,8 @@ export function Answer({
       );
       break;
     case "refusal":
-      body = refusal;
+      // The records read before the regulation had no answer stand, above the refusal.
+      body = withParts(refusal);
       break;
     case "unavailable":
     case "network":
@@ -96,21 +109,14 @@ export function Answer({
           ? failure(CircleAlert, copy.chat.unavailable, copy.chat.unavailableHint)
           : turn.status === "error"
             ? failure(CircleAlert, copy.chat.genericError)
-            : failure(WifiOff, claims ? copy.chat.interrupted : copy.chat.networkError);
-      body = claims ? (
-        <>
-          {claims}
-          <div className="mt-4 border-t border-inset pt-4">{message}</div>
-        </>
-      ) : (
-        message
-      );
+            : failure(WifiOff, parts ? copy.chat.interrupted : copy.chat.networkError);
+      body = withParts(message);
       break;
     }
     default:
-      // Done: a stored or streamed answer with nothing left to show is a refusal (no claim
-      // without a citation reaches the screen).
-      body = claims || refusal;
+      // Done: a stored or streamed answer with no part of any kind left to show is a refusal (no
+      // claim without a citation reaches the screen). Records or a notice alone are an answer.
+      body = parts || refusal;
   }
 
   return (
@@ -155,33 +161,57 @@ function SystemMessage({
 }
 
 /**
- * Claims in order, each with its chips. A live answer reveals word by word, one claim after the
- * other; the partial text is hidden from screen readers, which get the whole claim beside it.
- * Chips appear once their claim is complete. Under reduced motion, or from history, all at once.
+ * An answer's parts in arrival order: claims, each with its chips, and the organization's records
+ * (blocks and notices), 12px between claims and 16px around the others. A live answer reveals a
+ * claim word by word; the partial text is hidden from screen readers, which get the whole claim
+ * beside it, and its chips appear once it is complete. A part waits for every part before it, so
+ * nothing reorders; a block or notice then shows whole. Under reduced motion, or from history,
+ * all at once.
  */
-function Claims({
-  claims,
+function Parts({
+  parts,
   language,
-  reveal,
+  live,
   openCitationId,
   onOpenSource,
 }: {
-  claims: Claim[];
+  parts: AnswerPart[];
   language: string | undefined;
-  reveal: boolean;
+  live: boolean;
   openCitationId: string | undefined;
   onOpenSource: (citation: Citation) => void;
 }) {
   const reducedMotion = useMediaQuery(media.reducedMotion);
-  const { words, visible } = useWordReveal(claims, reveal && !reducedMotion);
+  const { words, visible } = useWordReveal(parts, live && !reducedMotion);
+  // The claim still revealing, if any: the parts after it are queued (the live region already
+  // read them).
+  const revealingIndex = visible.findIndex((count, index) => count < words[index].length);
+  const shown = revealingIndex < 0 ? parts : parts.slice(0, revealingIndex + 1);
   return (
-    <div className="flex flex-col gap-3">
-      {claims.map((claim, index) => {
-        // Queued behind a claim still revealing; the live region already read it.
-        if (index > 0 && visible[index - 1] < words[index - 1].length) return null;
-        const revealing = visible[index] < words[index].length;
+    <div className="flex flex-col">
+      {shown.map((part, index) => {
+        const gap =
+          index === 0
+            ? ""
+            : part.type === partTypes.claim && parts[index - 1].type === partTypes.claim
+              ? "mt-3"
+              : "mt-4";
+        if (part.type === partTypes.data)
+          return (
+            <div key={index} className={gap}>
+              <RecordPart part={part} fade={live} />
+            </div>
+          );
+        if (part.type !== partTypes.claim)
+          return (
+            <div key={index} className={gap}>
+              <RecordNotice part={part} />
+            </div>
+          );
+        const claim = part;
+        const revealing = index === revealingIndex;
         return (
-          <div key={index}>
+          <div key={index} className={gap}>
             {revealing ? (
               <p lang={language} className="text-body">
                 <span aria-hidden="true">{words[index].slice(0, visible[index]).join(" ")}</span>
