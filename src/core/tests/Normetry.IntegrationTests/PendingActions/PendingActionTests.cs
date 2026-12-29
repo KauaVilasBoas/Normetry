@@ -3,6 +3,8 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using Microsoft.AspNetCore.TestHost;
+using Microsoft.Extensions.DependencyInjection;
 using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
 using Normetry.Domain.Identity;
@@ -173,6 +175,7 @@ public sealed class PendingActionTests
         Expired,
         Cancelled,
         PermissionRemoved,
+        ToolPermissionRemoved,
     }
 
     /// <summary>SC-002: every refusal runs nothing and leaves the proposal as it was.</summary>
@@ -182,6 +185,7 @@ public sealed class PendingActionTests
     [InlineData(Refused.Expired, HttpStatusCode.Conflict, "pending_action.expired")]
     [InlineData(Refused.Cancelled, HttpStatusCode.Conflict, "pending_action.already_decided")]
     [InlineData(Refused.PermissionRemoved, HttpStatusCode.Forbidden, "permission.denied")]
+    [InlineData(Refused.ToolPermissionRemoved, HttpStatusCode.Forbidden, "permission.denied")]
     public async Task A_confirmation_that_is_refused_runs_nothing(
         Refused refused,
         HttpStatusCode status,
@@ -223,6 +227,17 @@ public sealed class PendingActionTests
                 break;
             case Refused.PermissionRemoved:
                 await SetPermissionsAsync(db.Api, target.Tenant, profile, Permissions.Chat.Ask);
+                break;
+            case Refused.ToolPermissionRemoved:
+                // An administrator took the chat's actions from the profile: the button still
+                // works, what the chat proposed no longer does.
+                await SetPermissionsAsync(
+                    db.Api,
+                    target.Tenant,
+                    profile,
+                    Permissions.Chat.Ask,
+                    Permissions.Inspections.Run
+                );
                 break;
         }
         var before = await StatusAsync(target.Tenant, id);
@@ -443,17 +458,17 @@ public sealed class PendingActionTests
         Assert.Equal(JsonValueKind.Null, body.GetProperty("result").ValueKind);
         await AssertProblemAsync(again, HttpStatusCode.Conflict, "pending_action.already_decided");
         await AssertNothingRanAsync(target.Tenant);
+        // The id a client sent is never a row's target: the stranger's attempt found nothing and
+        // left no row, and a refusal names the action through the chat origin only.
         Assert.Equal(
             [
-                ("ProposePendingAction", "succeeded", target.Owner, "chat", conversation, id),
-                // Unknown to the stranger, so there is no conversation to name.
-                ("CancelPendingAction", "pending_action.not_found", stranger, "ui", null, null),
-                ("CancelPendingAction", "succeeded", target.Owner, "chat", conversation, id),
+                ("ProposePendingAction", "succeeded", target.Owner, id, conversation, id),
+                ("CancelPendingAction", "succeeded", target.Owner, id, conversation, id),
                 (
                     "CancelPendingAction",
                     "pending_action.already_decided",
                     target.Owner,
-                    "chat",
+                    null,
                     conversation,
                     id
                 ),
@@ -463,11 +478,14 @@ public sealed class PendingActionTests
                     row.Action,
                     row.Outcome,
                     row.ActorSub,
-                    row.Channel,
+                    row.TargetId,
                     row.ConversationId,
                     row.PendingActionId
                 )
             )
+        );
+        Assert.DoesNotContain(await AuditRows.OfAsync(db, target.Tenant), row =>
+            row.Channel != "chat" || row.TargetKind != "pending_action"
         );
     }
 
@@ -524,6 +542,139 @@ public sealed class PendingActionTests
             )
         );
         Assert.Equal(HttpStatusCode.BadRequest, withoutConversation.StatusCode);
+    }
+
+    /// <summary>One person with the same <c>sub</c> in two organizations: each sees only its own.</summary>
+    [Fact]
+    public async Task The_same_user_id_in_another_tenant_cannot_confirm_cancel_or_list()
+    {
+        var shared = Guid.NewGuid().ToString();
+        var a = new Target(await CreateAsync(db, null, shared), Guid.Empty, shared);
+        a = a with { Establishment = await CreateEstablishmentAsync(db, a.Tenant) };
+        await AddDocumentAsync(db, a, "Indexed");
+        var b = await CreateAsync(db, null, shared);
+        await CreateEstablishmentAsync(db, b);
+        var conversation = Guid.NewGuid();
+        var id = await ProposedIdAsync(a, shared, conversation);
+        using var inB = User(b, shared);
+        using var inA = User(a.Tenant, shared);
+
+        using var confirm = await ConfirmAsync(inB, id);
+        using var cancel = await CancelAsync(inB, id);
+        var listedInB = await ListAsync(inB, conversation);
+
+        await AssertProblemAsync(confirm, HttpStatusCode.NotFound, "pending_action.not_found");
+        await AssertProblemAsync(cancel, HttpStatusCode.NotFound, "pending_action.not_found");
+        Assert.Empty(listedInB);
+        await AssertNothingRanAsync(a.Tenant);
+        Assert.Equal("Pending", await StatusAsync(a.Tenant, id));
+        Assert.Empty(await AuditRows.OfAsync(db, b));
+        Assert.Equal(
+            id,
+            Assert.Single(await ListAsync(inA, conversation)).GetProperty("id").GetGuid()
+        );
+    }
+
+    [Fact]
+    public async Task Six_proposals_at_once_store_five()
+    {
+        var target = await NewTargetAsync(db);
+        var conversation = Guid.NewGuid();
+        await using var client = await McpServerTests.ConnectAsync(
+            db.Api,
+            Delegated(db.Api, target, target.Owner, conversation)
+        );
+
+        var results = await Task.WhenAll(
+            Enumerable
+                .Range(0, 6)
+                .Select(_ => client.CallToolAsync(Tool, cancellationToken: Ct).AsTask())
+        );
+
+        var refused = Assert.Single(results, result => result.IsError == true);
+        Assert.Contains("pending_action.too_many", Text(refused));
+        await using var session = await SessionAsync(target.Tenant);
+        Assert.Equal(5L, await RowsAsync(session, "pending_actions"));
+    }
+
+    [Fact]
+    public async Task A_confirmation_and_a_cancellation_at_once_decide_it_exactly_once()
+    {
+        var target = await NewTargetAsync(db);
+        var id = await ProposedIdAsync(target, target.Owner, Guid.NewGuid());
+        using var client = User(target.Tenant, target.Owner);
+
+        var responses = await Task.WhenAll(ConfirmAsync(client, id), CancelAsync(client, id));
+
+        var (confirm, cancel) = (responses[0], responses[1]);
+        var confirmed = confirm.StatusCode == HttpStatusCode.OK;
+        await AssertProblemAsync(
+            confirmed ? cancel : confirm,
+            HttpStatusCode.Conflict,
+            "pending_action.already_decided"
+        );
+        Assert.Equal(HttpStatusCode.OK, (confirmed ? confirm : cancel).StatusCode);
+        Assert.Equal(confirmed ? "Confirmed" : "Cancelled", await StatusAsync(target.Tenant, id));
+        await using var session = await SessionAsync(target.Tenant);
+        Assert.Equal(confirmed ? 1L : 0L, await RowsAsync(session, "inspections"));
+        Assert.Equal(confirmed ? 1L : 0L, await RowsAsync(session, "outbox_messages"));
+    }
+
+    /// <summary>A proposal lives up to its expiry, and not at it: the boundary on a fixed clock.</summary>
+    [Fact]
+    public async Task A_proposal_is_expired_from_the_instant_of_its_expiry()
+    {
+        // Whole seconds, so the stored expiry is exactly the clock's.
+        var clock = new FixedClock
+        {
+            Now = DateTimeOffset.FromUnixTimeSeconds(DateTimeOffset.UtcNow.ToUnixTimeSeconds()),
+        };
+        await using var api = db.Api.WithWebHostBuilder(builder =>
+            builder.ConfigureTestServices(services => services.AddSingleton<TimeProvider>(clock))
+        );
+        var target = await NewTargetAsync(db);
+        var conversation = Guid.NewGuid();
+        using var client = api.CreateClient(
+            ApiFactory.CreateToken(token =>
+            {
+                token.Claims["tenant_id"] = target.Tenant.ToString();
+                token.Claims["sub"] = target.Owner;
+                // Past the clock's ten minutes, whichever clock reads it.
+                token.Expires = DateTime.UtcNow.AddMinutes(30);
+            })
+        );
+        var proposal = await ProposeAsync(target, target.Owner, conversation, api);
+        var id = proposal.GetProperty("id").GetGuid();
+        var expiry = clock.Now.AddMinutes(10);
+        Assert.Equal(expiry, proposal.GetProperty("expiresAt").GetDateTimeOffset());
+
+        clock.Now = expiry.AddSeconds(-1);
+        var before = Assert.Single(await ListAsync(client, conversation));
+        clock.Now = expiry;
+        var at = Assert.Single(await ListAsync(client, conversation));
+        using var confirm = await ConfirmAsync(client, id);
+        using var cancel = await CancelAsync(client, id);
+
+        Assert.Equal("Pending", before.GetProperty("status").GetString());
+        Assert.Equal("Expired", at.GetProperty("status").GetString());
+        await AssertProblemAsync(confirm, HttpStatusCode.Conflict, "pending_action.expired");
+        await AssertProblemAsync(cancel, HttpStatusCode.Conflict, "pending_action.expired");
+        await AssertNothingRanAsync(target.Tenant);
+        // An expired one no longer counts against the cap.
+        clock.Now = expiry.AddSeconds(-1);
+        for (var i = 0; i < 4; i++)
+        {
+            await ProposeAsync(target, target.Owner, conversation, api);
+        }
+        clock.Now = expiry;
+        await ProposeAsync(target, target.Owner, conversation, api);
+    }
+
+    private sealed class FixedClock : TimeProvider
+    {
+        public DateTimeOffset Now { get; set; }
+
+        public override DateTimeOffset GetUtcNow() => Now;
     }
 
     /// <summary>
