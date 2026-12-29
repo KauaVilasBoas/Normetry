@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { useSession } from "../auth/session";
-import { sourceTypes } from "./contract";
+import { partTypes, sourceTypes } from "./contract";
 import type { StoredPassage } from "./passages";
 
 /** GET /chat/quota (core). `limit` and `remaining` are null on unlimited plans. */
@@ -49,6 +49,20 @@ export interface Claim {
   citations: Citation[];
 }
 
+/**
+ * One part of an answer, in the order it was streamed (`chat-api.md`, Parts). `result` is the
+ * tool's own JSON, a copy stored with the answer: shown as text, never as markup. `readAt` is not
+ * the server's: the stored message's `createdAt`, or when the part arrived.
+ */
+export type AnswerPart =
+  | ({ type: typeof partTypes.claim } & Claim)
+  | { type: typeof partTypes.data; tool: string; title: string; result: unknown; readAt: string }
+  | {
+      type: typeof partTypes.notAllowed | typeof partTypes.unavailableData;
+      tool: string;
+      title: string;
+    };
+
 export type ConversationMessage =
   | { id: string; role: "user"; text: string; createdAt: string }
   | {
@@ -57,6 +71,8 @@ export type ConversationMessage =
       kind: "answer" | "refusal" | "unavailable";
       language: string | null;
       claims: unknown[];
+      /** Absent on a server from before parts existed: the claims are the answer then. */
+      parts?: unknown[];
       createdAt: string;
     };
 

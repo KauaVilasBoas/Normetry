@@ -1,7 +1,15 @@
 import { describe, expect, it } from "vitest";
 import type { ConversationMessage } from "../api/chat";
 import { untilReset } from "../copy";
-import { quotaAfter, rateLimited, readEvents, streamAnswer, toClaim, toTurns } from "./answers";
+import {
+  quotaAfter,
+  rateLimited,
+  readEvents,
+  streamAnswer,
+  toClaim,
+  toPart,
+  toTurns,
+} from "./answers";
 
 const citation = {
   id: "cit-1",
@@ -74,8 +82,8 @@ describe("streamAnswer", () => {
           `event: claim\ndata: ${JSON.stringify({ text: "Second.", citations: [citation] })}\n\n` +
           "event: done\ndata: {}\n\n",
       ),
-      (claim, language) => {
-        claims.push(claim.text);
+      (part, language) => {
+        if (part.type === "claim") claims.push(part.text);
         languages.push(language);
       },
     );
@@ -83,6 +91,33 @@ describe("streamAnswer", () => {
     expect(claims).toEqual(["First.", "Second."]);
     expect(languages).toEqual(["pt", undefined]);
     expect(end).toBe("done");
+  });
+
+  it("passes the record events as parts, read now, and ends with what follows them", async () => {
+    const parts: object[] = [];
+    const tool = { tool: "list_establishments", title: "List establishments" };
+    const before = Date.now();
+    const end = await streamAnswer(
+      response(
+        `event: data\ndata: ${JSON.stringify({ id: "p-1", ...tool, result: [] })}\n\n` +
+          `event: data\ndata: "not an object"\n\n` +
+          `event: unavailable_data\ndata: ${JSON.stringify(tool)}\n\n` +
+          `event: not_allowed\ndata: ${JSON.stringify({ tool: "latest_findings", title: 7 })}\n\n` +
+          `event: chart\ndata: ${JSON.stringify(tool)}\n\n` +
+          `event: refusal\ndata: ${JSON.stringify({ reason: "low_score" })}\n\n`,
+      ),
+      (part) => parts.push(part),
+    );
+
+    expect(parts).toEqual([
+      { type: "data", ...tool, result: [], readAt: expect.any(String) as string },
+      { type: "unavailable_data", ...tool },
+      { type: "not_allowed", tool: "latest_findings", title: "" },
+    ]);
+    const { readAt } = parts[0] as { readAt: string };
+    expect(Date.parse(readAt)).toBeGreaterThanOrEqual(before);
+    expect(Date.parse(readAt)).toBeLessThanOrEqual(Date.now());
+    expect(end).toBe("refusal");
   });
 
   it("reports a stream that ends without a final event as lost", async () => {
@@ -187,6 +222,23 @@ describe("toClaim", () => {
   });
 });
 
+describe("toPart", () => {
+  it("shows a data part without a result as not available, and drops an unknown type", () => {
+    const tool = { tool: "list_establishments", title: "List establishments" };
+
+    expect(toPart("data", tool, "")).toEqual({ type: "unavailable_data", ...tool });
+    expect(toPart("data", { ...tool, result: null }, "t")).toEqual({
+      type: "data",
+      ...tool,
+      result: null,
+      readAt: "t",
+    });
+    expect(toPart("chart", tool, "")).toBeNull();
+    expect(toPart(undefined, tool, "")).toBeNull();
+    expect(toPart("not_allowed", null, "")).toBeNull();
+  });
+});
+
 describe("toTurns", () => {
   it("pairs questions with their answers and keeps only valid claims", () => {
     const messages = [
@@ -211,12 +263,59 @@ describe("toTurns", () => {
         key: "m2",
         question: "How cold?",
         status: "done",
-        claims: [{ text: "5 °C.", citations: [{ ...citation, sourceType: "regulation" }] }],
+        parts: [
+          {
+            type: "claim",
+            text: "5 °C.",
+            citations: [{ ...citation, sourceType: "regulation" }],
+          },
+        ],
         language: "pt",
         live: false,
         attempt: 0,
       },
-      { key: "m4", question: "And hot?", claims: [], live: false, attempt: 0 },
+      { key: "m4", question: "And hot?", parts: [], live: false, attempt: 0 },
+    ]);
+  });
+
+  it("reads an answer from its parts, in order, read when the message was created", () => {
+    const createdAt = "2026-12-29T15:42:00+00:00";
+    const tool = { tool: "list_establishments", title: "List establishments" };
+    const claim = { text: "5 °C.", citations: [citation] };
+    const messages = [
+      { id: "m1", role: "user", text: "Which kitchens do we run?", createdAt },
+      {
+        id: "m2",
+        role: "assistant",
+        kind: "refusal",
+        language: "en",
+        claims: [{ text: "Only in claims.", citations: [citation] }],
+        parts: [
+          { type: "data", id: "p-1", ...tool, result: [{ name: "Cantina Aurora" }] },
+          { type: "chart", ...tool },
+          null,
+          { type: "not_allowed", tool: "latest_findings", title: "Latest findings" },
+          { type: "claim", ...claim },
+          { type: "claim", text: "Unchecked.", citations: [] },
+        ],
+        createdAt,
+      },
+    ] as ConversationMessage[];
+
+    expect(toTurns(messages)).toEqual([
+      {
+        key: "m1",
+        question: "Which kitchens do we run?",
+        status: "refusal",
+        parts: [
+          { type: "data", ...tool, result: [{ name: "Cantina Aurora" }], readAt: createdAt },
+          { type: "not_allowed", tool: "latest_findings", title: "Latest findings" },
+          { type: "claim", text: "5 °C.", citations: [{ ...citation, sourceType: "regulation" }] },
+        ],
+        language: "en",
+        live: false,
+        attempt: 0,
+      },
     ]);
   });
 });

@@ -1,6 +1,6 @@
-import type { ChatQuota, Citation, Claim, ConversationMessage } from "../api/chat";
+import type { AnswerPart, ChatQuota, Citation, Claim, ConversationMessage } from "../api/chat";
 import { problemCode, seconds } from "../api/client";
-import { answerEvents, problemCodes, sourceTypes } from "../api/contract";
+import { answerEvents, partTypes, problemCodes, sourceTypes } from "../api/contract";
 import { copy, format, untilReset } from "../copy";
 
 /** How a turn's answer stands. `undefined` on a turn: no answer was stored. */
@@ -12,11 +12,14 @@ export interface Turn {
   key: string;
   question: string;
   status?: AnswerStatus;
-  /** Only claims that passed `toClaim`: each has text and at least one citation. */
-  claims: Claim[];
+  /**
+   * What the answer shows, in order, each through `toPart`: a claim has text and at least one
+   * citation; the organization's records are a tool's result or a notice.
+   */
+  parts: AnswerPart[];
   /** The claims' language (`pt` or `en`): the stored answer's, or the streamed claims'. */
   language?: string;
-  /** Asked in the open view: its claims reveal, its failures alert and may be retried. */
+  /** Asked in the open view: its parts reveal and are said, its failures alert and may be retried. */
   live: boolean;
   /** Bumped by Try again, so the reveal starts over. */
   attempt: number;
@@ -101,22 +104,58 @@ export function toClaim(value: unknown): Claim | null {
   return citations.length > 0 ? { text: c.text, citations } : null;
 }
 
+/**
+ * A part the screen may show, else null: an unknown `type`, a claim `toClaim` refuses, or a
+ * record part that is not an object. `title` and `result` are kept as sent, for display as text
+ * only. A `data` part without a `result` has nothing to draw, so it shows as not available.
+ * `readAt` is the time a `data` part's footer gives.
+ */
+export function toPart(type: unknown, value: unknown, readAt: string): AnswerPart | null {
+  if (type === partTypes.claim) {
+    const claim = toClaim(value);
+    return claim && { type, ...claim };
+  }
+  if (
+    (type !== partTypes.data &&
+      type !== partTypes.notAllowed &&
+      type !== partTypes.unavailableData) ||
+    typeof value !== "object" ||
+    value === null
+  )
+    return null;
+  const { tool, title, result } = value as Record<string, unknown>;
+  const named = { tool: isString(tool) ? tool : "", title: isString(title) ? title : "" };
+  if (type !== partTypes.data) return { type, ...named };
+  return result === undefined
+    ? { type: partTypes.unavailableData, ...named }
+    : { type, ...named, result, readAt };
+}
+
 const storedStatus = { answer: "done", refusal: "refusal", unavailable: "unavailable" } as const;
 
-/** Stored messages, oldest first, as turns. An answer without a question before it is skipped. */
+/**
+ * Stored messages, oldest first, as turns. An answer without a question before it is skipped. A
+ * stored record part was read when its message was created.
+ */
 export function toTurns(messages: ConversationMessage[]): Turn[] {
   const turns: Turn[] = [];
   for (const message of messages) {
     if (message.role === "user") {
-      turns.push({ key: message.id, question: message.text, claims: [], live: false, attempt: 0 });
+      turns.push({ key: message.id, question: message.text, parts: [], live: false, attempt: 0 });
       continue;
     }
     const turn = turns.at(-1);
     if (message.role !== "assistant" || !turn || turn.status) continue;
     turn.status = storedStatus[message.kind] ?? "done";
-    turn.claims = (Array.isArray(message.claims) ? message.claims : [])
-      .map(toClaim)
-      .filter((claim) => claim !== null);
+    // A server from before parts existed sends only the claims.
+    const stored = Array.isArray(message.parts)
+      ? message.parts.map((part) =>
+          toPart((part as { type?: unknown } | null)?.type, part, message.createdAt),
+        )
+      : (Array.isArray(message.claims) ? message.claims : []).map((claim) =>
+          toPart(partTypes.claim, claim, message.createdAt),
+        );
+    turn.parts = stored.filter((part) => part !== null);
     turn.language = message.language ?? undefined;
   }
   return turns;
@@ -194,31 +233,29 @@ function parse(data: string): unknown {
 }
 
 /**
- * Reads an answer stream: each valid claim goes to `onClaim` in order, with the answer's language
- * that every claim event carries. Resolves to the final event, or "network" when the stream
- * failed, went idle or ended without one. Unknown events are ignored, so nothing but claim text
- * and citations from the server reaches the screen.
+ * Reads an answer stream: each valid part goes to `onPart` in order (a record part read now, by
+ * the browser's clock), with the answer's language that every claim event carries. Resolves to the
+ * final event, or "network" when the stream failed, went idle or ended without one. Unknown events
+ * are ignored, so nothing but what `toPart` lets through reaches the screen.
  */
 export async function streamAnswer(
   response: Response,
-  onClaim: (claim: Claim, language: string | undefined) => void,
+  onPart: (part: AnswerPart, language: string | undefined) => void,
   idleMs = IDLE_TIMEOUT_MS,
 ): Promise<StreamEnd> {
   if (!response.body) return "network";
   try {
     for await (const { event, data } of readEvents(response.body, idleMs)) {
-      if (event === answerEvents.claim) {
-        const value = parse(data);
-        const claim = toClaim(value);
-        const language = (value as { language?: unknown } | null)?.language;
-        if (claim) onClaim(claim, isString(language) ? language : undefined);
-      } else if (
+      if (
         event === answerEvents.done ||
         event === answerEvents.refusal ||
         event === answerEvents.unavailable
-      ) {
+      )
         return event;
-      }
+      const value = parse(data);
+      const part = toPart(event, value, new Date().toISOString());
+      const language = (value as { language?: unknown } | null)?.language;
+      if (part) onPart(part, isString(language) ? language : undefined);
     }
   } catch {
     // A failed or idle stream: what arrived stands, the rest is lost.

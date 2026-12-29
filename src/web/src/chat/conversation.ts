@@ -7,12 +7,12 @@ import {
   establishmentConversationsPath,
   quotaKey,
   useConversation,
+  type AnswerPart,
   type ChatQuota,
-  type Claim,
   type ConversationSummary,
 } from "../api/chat";
 import { ApiError, seconds } from "../api/client";
-import { answerEvents } from "../api/contract";
+import { answerEvents, partTypes } from "../api/contract";
 import {
   meKey,
   queryFailed,
@@ -33,6 +33,7 @@ import {
   toTurns,
   type Turn,
 } from "./answers";
+import { partAnnouncement } from "./records";
 
 export const TITLE_ID = "conversation-title";
 export const SHOW_CONVERSATIONS_ID = "show-conversations";
@@ -86,12 +87,12 @@ export function useStickToBottom() {
 const WORD_MS = 40;
 
 /**
- * A live answer's reveal: the words of each claim shown so far (`visible`, by claim), one more
- * every WORD_MS while `animate`, filling each claim before the next one starts; all of them
- * otherwise.
+ * A live answer's reveal: the words of each part shown so far (`visible`, by part), one more
+ * every WORD_MS while `animate`, filling each claim before the next part starts; all of them
+ * otherwise. Only a claim has words: a record block or a notice shows whole.
  */
-export function useWordReveal(claims: Claim[], animate: boolean) {
-  const words = claims.map((claim) => claim.text.split(" "));
+export function useWordReveal(parts: AnswerPart[], animate: boolean) {
+  const words = parts.map((part) => (part.type === partTypes.claim ? part.text.split(" ") : []));
   const total = words.reduce((sum, list) => sum + list.length, 0);
   const [shown, setShown] = useState(0);
 
@@ -264,19 +265,20 @@ export function useAnswerStream({
     return true;
   };
 
-  /** The answer's claims into the turn as they arrive, each said; then how it ended. */
+  /** The answer's parts into the turn as they arrive, each said; then how it ended. */
   const streamIntoTurn = async (asking: Asking, response: Response) => {
     update(asking, () => ({ status: "streaming" }));
     let shown = 0;
-    const end = await streamAnswer(response, (claim, language) => {
+    const end = await streamAnswer(response, (part, language) => {
       if (asking.signal.aborted) return;
       shown += 1;
       update(asking, (turn) => ({
-        claims: [...turn.claims, claim],
+        parts: [...turn.parts, part],
         language: turn.language ?? language,
       }));
       // A Portuguese claim in the English interface is read with a Portuguese voice.
-      announce(claim.text, language);
+      if (part.type === partTypes.claim) announce(part.text, language);
+      else partAnnouncement(part).forEach((line) => announce(line));
     });
     if (asking.signal.aborted) return;
     update(asking, () => ({ status: end }));
@@ -313,7 +315,7 @@ export function useAnswerStream({
     onAsk();
     setTurns((list) => [
       ...list,
-      { key, question, status: "pending", claims: [], live: true, attempt: 0 },
+      { key, question, status: "pending", parts: [], live: true, attempt: 0 },
     ]);
     setDraft("");
     void ask(key, question);
@@ -323,7 +325,7 @@ export function useAnswerStream({
     setTurns((list) =>
       list.map((item) =>
         item.key === turn.key
-          ? { ...item, status: "pending", claims: [], attempt: item.attempt + 1 }
+          ? { ...item, status: "pending", parts: [], attempt: item.attempt + 1 }
           : item,
       ),
     );
