@@ -82,6 +82,17 @@ describe("AI agents' tools", () => {
     expect(groups.at(-3)?.description).toBeUndefined();
   });
 
+  it("come after the audit trail, which the server lists after them", () => {
+    const groups = groupPermissions([...allPermissions, tool, "audit.read"]);
+
+    expect(groups.map((group) => [group.legend, group.names]).slice(-3)).toEqual([
+      ["Profiles", ["profiles.read", "profiles.manage"]],
+      ["Audit trail", ["audit.read"]],
+      ["AI agents", [tool]],
+    ]);
+    expect(groups.at(-2)?.description).toBeUndefined();
+  });
+
   it.each([
     ["granted without what it reads", [tool, "chat.ask"], ["establishments.read"]],
     ["granted with what it reads", [tool, "establishments.read"], []],

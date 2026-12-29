@@ -9,6 +9,7 @@ export const permissions = {
   inspections: { read: "inspections.read", run: "inspections.run", review: "inspections.review" },
   profiles: { read: "profiles.read", manage: "profiles.manage" },
   mcp: { listEstablishments: "mcp.list_establishments" },
+  audit: { read: "audit.read" },
 } as const;
 
 /** The `code` of a problem response the app reacts to (`problemCode` reads it). */
