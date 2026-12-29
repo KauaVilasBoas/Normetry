@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
+using Normetry.Api.RateLimiting;
 using Normetry.IntegrationTests.Database;
 using Normetry.IntegrationTests.Documents;
 using Normetry.IntegrationTests.Mcp;
@@ -64,13 +65,23 @@ public sealed class RateLimitingTests
     }
 
     [Fact]
-    public async Task MCP_requests_count_for_the_user_of_the_delegated_token()
+    public async Task MCP_requests_have_their_own_limit_per_user_and_tenant_and_spend_no_global_allowance()
     {
-        // /mcp is authenticated by its own scheme, and still limited by tenant and user.
-        await using var api = Api(("RateLimiting:GlobalPerMinute", "2"));
-        var tenant = await NewTenantAsync();
+        // One chat request a minute, two /mcp requests for each: /mcp allows two a minute.
+        await using var api = Api(
+            ("RateLimiting:GlobalPerMinute", "2"),
+            ("RateLimiting:ChatPerMinute", "1"),
+            ("RateLimiting:McpRequestsPerChatMessage", "2")
+        );
+        var (tenant, other) = (await NewTenantAsync(), await NewTenantAsync());
         using var chat = api.CreateClient(McpServerTests.DelegatedToken(api, tenant, User1));
-        using var otherUser = api.CreateClient(McpServerTests.DelegatedToken(api, tenant, User2));
+        using var sameTenantOtherUser = api.CreateClient(
+            McpServerTests.DelegatedToken(api, tenant, User2)
+        );
+        using var sameSubOtherTenant = api.CreateClient(
+            McpServerTests.DelegatedToken(api, other, User1)
+        );
+        using var web = Client(api, tenant, User1);
         static Task<HttpResponseMessage> PostAsync(HttpClient client) =>
             client.PostAsJsonAsync(McpServerTests.Path, new { }, Ct);
 
@@ -80,10 +91,38 @@ public sealed class RateLimitingTests
             Assert.NotEqual(HttpStatusCode.TooManyRequests, served.StatusCode);
         }
         using var refused = await PostAsync(chat);
-        using var other = await PostAsync(otherUser);
+        using var otherUser = await PostAsync(sameTenantOtherUser);
+        using var otherTenant = await PostAsync(sameSubOtherTenant);
 
         await AssertProblemAsync(refused, HttpStatusCode.TooManyRequests, "rate_limited");
-        Assert.NotEqual(HttpStatusCode.TooManyRequests, other.StatusCode);
+        Assert.InRange(
+            refused.Headers.RetryAfter!.Delta!.Value,
+            TimeSpan.FromSeconds(1),
+            TimeSpan.FromSeconds(30)
+        );
+        Assert.NotEqual(HttpStatusCode.TooManyRequests, otherUser.StatusCode);
+        Assert.NotEqual(HttpStatusCode.TooManyRequests, otherTenant.StatusCode);
+        // Three /mcp requests later, the user's own two requests a minute are all still there.
+        for (var sent = 0; sent < 2; sent++)
+        {
+            using var served = await web.GetAsync("/establishments", Ct);
+            Assert.Equal(HttpStatusCode.OK, served.StatusCode);
+        }
+        using var third = await web.GetAsync("/establishments", Ct);
+        await AssertProblemAsync(third, HttpStatusCode.TooManyRequests, "rate_limited");
+    }
+
+    [Fact]
+    public async Task The_MCP_limit_is_the_chat_limit_times_the_requests_of_one_message()
+    {
+        var defaults = new RateLimitingOptions();
+        await using var api = Api(("RateLimiting:McpRequestsPerChatMessage", "0"));
+
+        var error = Assert.Throws<InvalidOperationException>(() => api.Services);
+
+        // 20 chat requests a minute, 8 /mcp requests for each.
+        Assert.Equal(160, defaults.McpPerMinute);
+        Assert.Contains("RateLimiting:McpRequestsPerChatMessage", error.Message);
     }
 
     [Fact]

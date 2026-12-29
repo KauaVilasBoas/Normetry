@@ -16,6 +16,13 @@ public static class RateLimitPolicies
 
     /// <summary>The YARP establishment route: conversations and their messages.</summary>
     public const string Chat = "chat";
+
+    /// <summary>
+    /// The MCP server (<c>/mcp</c>), which the chat calls several times per message with the
+    /// user's delegated token. Its own bucket, outside the global limiter, so a busy chat never
+    /// spends the allowance of the user's own requests.
+    /// </summary>
+    public const string Mcp = "mcp";
 }
 
 /// <summary>
@@ -38,6 +45,19 @@ public sealed class RateLimitingOptions
 
     public int ChatPerMinute { get; init; } = 20;
 
+    /// <summary>
+    /// The most <c>/mcp</c> requests the AI service makes for one chat message: initialize, the
+    /// initialized notification, <c>tools/list</c>, <c>describe_capabilities</c> and four tool
+    /// calls. Raise it with the AI service's cap on tool calls per turn.
+    /// </summary>
+    public int McpRequestsPerChatMessage { get; init; } = 8;
+
+    /// <summary>
+    /// The <c>/mcp</c> limit: every chat request the chat limit lets through in a minute may make
+    /// a whole turn's requests, so a user within the chat limit never loses tools to this one.
+    /// </summary>
+    public int McpPerMinute => ChatPerMinute * McpRequestsPerChatMessage;
+
     public void Validate()
     {
         foreach (
@@ -47,6 +67,7 @@ public sealed class RateLimitingOptions
                 (nameof(UploadsPerMinute), UploadsPerMinute),
                 (nameof(InspectionStartsPerMinute), InspectionStartsPerMinute),
                 (nameof(ChatPerMinute), ChatPerMinute),
+                (nameof(McpRequestsPerChatMessage), McpRequestsPerChatMessage),
             }
         )
         {
@@ -68,7 +89,7 @@ internal static class RateLimitingSetup
 
     /// <summary>
     /// ASP.NET Core rate limiting, partitioned by tenant and user (<c>{tenant_id}:{sub}</c> of the
-    /// validated token): a global limiter on every request plus the stricter
+    /// validated token): a global limiter on every request but the MCP server's, plus the
     /// <see cref="RateLimitPolicies"/>, each its own bucket. Every limit is a token bucket holding
     /// a minute's allowance, refilled one token at a time over the minute, so a burst may spend it
     /// at once and then waits for the refill; no request is queued. A refusal is the 429 problem
@@ -83,8 +104,15 @@ internal static class RateLimitingSetup
 
         builder.Services.AddRateLimiter(limiter =>
         {
+            // The MCP endpoint has its own bucket only: the chat makes several requests there
+            // per message, which must not spend the allowance of the user's own requests.
             limiter.GlobalLimiter = PartitionedRateLimiter.Create<HttpContext, string>(context =>
-                Partition(context, options.GlobalPerMinute)
+                IsMcp(context)
+                    ? RateLimitPartition.GetNoLimiter("")
+                    : Partition(context, options.GlobalPerMinute)
+            );
+            limiter.AddPolicy(RateLimitPolicies.Mcp, context =>
+                Partition(context, options.McpPerMinute)
             );
             limiter.AddPolicy(RateLimitPolicies.Uploads, context =>
                 Partition(context, options.UploadsPerMinute)
@@ -124,6 +152,12 @@ internal static class RateLimitingSetup
                 QueueLimit = 0,
             })
             : RateLimitPartition.GetNoLimiter("");
+
+    // By the endpoint's own policy, not by path: a path under /mcp that maps to nothing stays
+    // under the global limiter.
+    private static bool IsMcp(HttpContext context) =>
+        context.GetEndpoint()?.Metadata.GetMetadata<EnableRateLimitingAttribute>()?.PolicyName
+        == RateLimitPolicies.Mcp;
 
     // The tenant id has a fixed form without ':', so two users never share a key.
     private static string? Key(ClaimsPrincipal user) =>
