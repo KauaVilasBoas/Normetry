@@ -27,7 +27,7 @@ internal sealed class PendingConfirmation : IPendingConfirmation
 /// transaction: it is registered after <see cref="TransactionBehavior{TRequest, TResult}"/>, and
 /// does nothing for any request but the one command instance <see cref="PendingConfirmation"/>
 /// holds. For that one it locks the pending action, checks it again (the caller's own, still
-/// pending, not expired, the action's permission still held, and the command still the one the
+/// pending, not expired, the action's and the tool's permissions still held, and the command still the one the
 /// stored row stands for), makes the scope's audit rows chat rows, runs the command, and marks
 /// the pending action confirmed only when the command succeeded. One transaction, one row lock:
 /// the command and the mark commit together or not at all, a second confirmation waits for the
@@ -68,14 +68,18 @@ internal sealed class ConfirmationBehavior<TRequest, TResult>(
             return TResult.Failure(undecidable);
         }
         var kind = ProposedActions.Of(action.Action);
-        // Lumen's cached answer, which a profile or assignment change drops: the permission is
-        // the one of this moment, not of the proposal's.
+        // Lumen's cached answer, which a profile or assignment change drops: the permissions are
+        // the ones of this moment, not of the proposal's. Both, as for the proposal: taking the
+        // chat's actions from a profile stops what the chat already proposed.
         var permissions = await services
             .GetRequiredService<IProfileRepository>()
             .GetPermissionsAsync(user, cancellationToken);
-        if (!permissions.Contains(kind.Permission))
+        foreach (var permission in new[] { kind.Permission, kind.ToolPermission })
         {
-            return TResult.Failure(PendingActionErrors.PermissionDenied(kind.Permission));
+            if (!permissions.Contains(permission))
+            {
+                return TResult.Failure(PendingActionErrors.PermissionDenied(permission));
+            }
         }
         // Commands are records: equal means the same type with the same stored arguments.
         if (!kind.Command(action).Equals(request))
