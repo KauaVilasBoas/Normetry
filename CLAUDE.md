@@ -9,10 +9,10 @@ Multi-tenant compliance copilot for regulated establishments (food service first
 
 | Path | What | Rules |
 |---|---|---|
-| `src/core/` | .NET 10 core: API, domain, EF Core, outbox, YARP, SignalR, Aspire AppHost | `src/core/CLAUDE.md` |
+| `src/core/` | .NET 10 core: API, domain, EF Core, outbox, YARP, SignalR, the internal MCP server, Aspire AppHost | `src/core/CLAUDE.md` |
 | `src/ai/` | Python 3.12+ AI service: FastAPI chat, ingestion and inspection consumers, retrieval, the LangGraph inspection agent | `src/ai/CLAUDE.md` |
 | `src/web/` | React + TypeScript (Vite SPA): sign-in, shell, Overview, Ask the Regulation, Documents, Simulated Inspection, Settings › Profiles | `src/web/CLAUDE.md` |
-| `src/shared/contracts/` | contracts both backends implement (`internal-http.md` gateway headers, `chat-api.md`, `messages/` queue schemas) | change both sides in the same PR |
+| `src/shared/contracts/` | contracts both backends implement (`internal-http.md` gateway headers, the delegated token and the AI service's call to `/mcp`, `chat-api.md`, `messages/` queue schemas) | change both sides in the same PR |
 | `evals/` | eval datasets, synthetic establishments (`establishments/`), reports | `evals/README.md` |
 | `corpus/` | versioned regulation texts + download scripts | |
 | `docs/adr/` | architecture decision records | `adr` skill |
@@ -24,7 +24,7 @@ Multi-tenant compliance copilot for regulated establishments (food service first
 - .NET writes only schemas `core` and `Lumen` (the tables of the Lumen.Authorization library, the permission store, ADR 016); Python writes only schema `ai`. Results cross services as queue events.
 - Tenant isolation is PostgreSQL RLS with the tenant set per transaction. Every tenant-owned table in `core` and `ai` follows the `rls-table` skill. The one exception is schema `Lumen`: its tables have no tenant column and no RLS, so profiles are scoped by `core.tenant_profiles` (under RLS) and by the tenant scope on every assignment, both checked in application code (ADR 016).
 - The tenant id comes from the validated JWT, never from the request body, query string or client headers.
-- The Python service is never public: only YARP (`/ai/*`) reaches it, with an internal token.
+- The Python service is never public: only YARP (`/ai/*`) reaches it, with an internal token. It calls the core at `/mcp` only, with the delegated token the gateway minted for a chat message; `/mcp` accepts no other token, and the user's own token never leaves the core (ADR 018).
 - Nothing secret in the repo. Local: `.env` (git-ignored) and `dotnet user-secrets`. CI and deploy: GitHub Actions secrets. Never read, print or write secret values.
 
 ## Database migrations
