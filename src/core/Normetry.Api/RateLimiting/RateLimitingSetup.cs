@@ -46,11 +46,12 @@ public sealed class RateLimitingOptions
     public int ChatPerMinute { get; init; } = 20;
 
     /// <summary>
-    /// At least the most <c>/mcp</c> requests the AI service makes for one chat message. It makes
-    /// seven (<c>server/discover</c>, <c>tools/list</c>, <c>describe_capabilities</c> and four
-    /// tool calls); one is spare. Raise it with the AI service's cap on tool calls per turn.
+    /// How many <c>/mcp</c> requests one chat message may make. The AI service makes at most
+    /// eight (<c>server/discover</c>, <c>tools/list</c>, <c>describe_capabilities</c>, four tool
+    /// calls and, for an action on a record, the second call of its tool, with the target the
+    /// resolver picked); one is spare. Raise it with the AI service's cap on tool calls per turn.
     /// </summary>
-    public int McpRequestsPerChatMessage { get; init; } = 8;
+    public int McpRequestsPerChatMessage { get; init; } = 9;
 
     /// <summary>
     /// The <c>/mcp</c> limit: every chat request the chat limit lets through in a minute may make

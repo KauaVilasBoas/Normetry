@@ -120,8 +120,8 @@ public sealed class RateLimitingTests
 
         var error = Assert.Throws<InvalidOperationException>(() => api.Services);
 
-        // 20 chat requests a minute, 8 /mcp requests for each.
-        Assert.Equal(160, defaults.McpPerMinute);
+        // 20 chat requests a minute, 9 /mcp requests for each.
+        Assert.Equal(180, defaults.McpPerMinute);
         Assert.Contains("RateLimiting:McpRequestsPerChatMessage", error.Message);
     }
 
