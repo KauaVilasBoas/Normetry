@@ -478,7 +478,9 @@ export const copy = {
       askAgain: "Ask again and name it as it appears below.",
       /** The block's count at the cap: the part has no total, so it must not read as one. */
       cappedCount: "First {shown}",
-      capped: "Showing the first {shown}. If yours isn't here, ask again with its exact name.",
+      /** Beyond the cap the core neither lists nor accepts a record, so asking again cannot help. */
+      capped:
+        "Showing the first {shown}. A record beyond these can't be changed from the chat: open it in Normetry.",
       /** A reopened conversation: the titles are shown once, live, and not kept with it. */
       couldNotTellThen:
         "Normetry couldn't tell which one your message referred to. Nothing was done.",

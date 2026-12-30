@@ -96,7 +96,7 @@ The notice carries the question because a `RecordBlock` header is too quiet for 
 | Footer | the existing "Read {when}. These records may have changed since.", stamped as a `data` part is |
 
 - Order is as sent. A candidate without a non-blank string `title` is dropped.
-- **Cap:** at most 100 titles (`MAX_ROWS`, also the core's cap), in the existing 320px scroller with its tab stop when it overflows. The part carries no total, so when 100 titles show, a 12px `--text-secondary` line under them reads: "Showing the first 100. If yours isn't here, ask again with its exact name."
+- **Cap:** at most 100 titles (`MAX_ROWS`, also the core's cap), in the existing 320px scroller with its tab stop when it overflows. The part carries no total, so when 100 titles show, a 12px `--text-secondary` line under them reads: "Showing the first 100. A record beyond these can't be changed from the chat: open it in Normetry." Beyond the first 100 the core neither lists nor accepts a record, so the line must not tell the person to ask again.
 - A part whose `candidates` is not an array, or whose non-empty list has no usable title, shows the `unavailable_data` notice instead: the action line for the three tools, the records line for a tool the web does not know. It must not read as "no documents".
 
 **Icons.**
@@ -159,7 +159,7 @@ Order after "Propose an inspection": document expiry, finding review, action sta
 
 1. **A refusal that cannot succeed removes Confirm (§3).** #277 kept Confirm after every rule refusal. For a deleted record or a failed validation that would leave a button that can only fail.
 2. **Only an unrecognised 404 means "no longer available" (§3).** This replaces #277's rule for 404.
-3. **The 100-title line is a guess (§5).** It shows whenever 100 titles arrive, since the part has no total, and the count then reads "First 100" so it is never taken for one. A `total` on the part would make both exact.
+3. **The 100-title line is a guess (§5).** It shows whenever 100 titles arrive, since the part has no total, and the count then reads "First 100" so it is never taken for one. A `total` on the part would make both exact. The line sends the person to the screen, not to another message: a record beyond the first 100 cannot be picked from the chat.
 4. **Candidate titles are shown once, live (§5).** They are the organization's data, so they are not stored with the conversation and a reopened one shows the notice alone, saying the list isn't kept. This keeps a title from being read again after the read permission is taken away.
 5. **Not built:**
    - choosing a candidate by pressing it;

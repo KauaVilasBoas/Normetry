@@ -1637,7 +1637,7 @@ describe("the organization's records", () => {
       },
     );
 
-    it("shows 100 titles in the scroller, with the line that there may be more", async () => {
+    it("shows 100 titles in the scroller, and that a record beyond them is out of reach", async () => {
       layOut(4000);
       const many = Array.from({ length: 130 }, (_, index) => `Document ${index + 1}`);
       await streamed([needs(many)]);
@@ -1648,7 +1648,7 @@ describe("the organization's records", () => {
       expect(within(group).getByText("First 100")).toBeVisible();
       expect(within(group).queryByText("100 documents")).toBeNull();
       const more = within(group).getByText(
-        "Showing the first 100. If yours isn't here, ask again with its exact name.",
+        "Showing the first 100. A record beyond these can't be changed from the chat: open it in Normetry.",
       );
       expect(announced()).toContain("First 100");
       const scroller = within(group).getByRole("list").parentElement!;
