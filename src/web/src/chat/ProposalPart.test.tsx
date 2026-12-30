@@ -812,7 +812,7 @@ describe("actions on a document, a finding and an action item", () => {
       title: "Set a document's expiry date",
       details: [
         { label: "Document", value: "Pest control certificate" },
-        { label: "Current expiry", value: "None" },
+        { label: "Current expiry", value: "Dec 31, 2026" },
         { label: "New expiry", value: "Mar 31, 2027" },
       ],
       confirm: "Save expiry date",
@@ -846,7 +846,7 @@ describe("actions on a document, a finding and an action item", () => {
     },
     {
       action: "set_action_item_status",
-      title: "Update an action",
+      title: "Update an action item",
       details: [
         { label: "Action", value: "Calibrate the probe thermometer" },
         { label: "Current status", value: "Open" },
@@ -1067,6 +1067,8 @@ describe("actions on a document, a finding and an action item", () => {
       values.forEach((value) =>
         expect(value).toHaveClass("whitespace-pre-wrap", "wrap-break-word", "sm:col-span-2"),
       );
+      // Values are prose: tabular figures would widen the hyphen of "Non-compliant".
+      values.forEach((value) => expect(value).not.toHaveClass("tabular-nums"));
       expect(shown.innerHTML).not.toMatch(/line-clamp|truncate|overflow-|max-h-/);
       expect(shown.querySelector("[tabindex='0'], details")).toBeNull();
       expect(within(shown).queryByRole("button", { name: /more/i })).toBeNull();

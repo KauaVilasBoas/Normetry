@@ -98,8 +98,8 @@ export function ProposalPart({
           {card.details.map(({ label, value }, index) => (
             <div key={index} className="py-1 sm:grid sm:grid-cols-3 sm:items-baseline sm:gap-3">
               <dt className="text-small text-text-secondary">{label}</dt>
-              {/* pre-wrap: a reason shows the line breaks it will be saved with. */}
-              <dd className="text-body wrap-break-word whitespace-pre-wrap tabular-nums sm:col-span-2">
+              {/* pre-wrap: a reason shows the line breaks it will be saved with. Prose, so not tabular. */}
+              <dd className="text-body wrap-break-word whitespace-pre-wrap sm:col-span-2">
                 {value}
               </dd>
             </div>
