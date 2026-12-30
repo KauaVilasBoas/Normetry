@@ -241,12 +241,13 @@ async def answer_turn(
     chat: Chat,
     retrieve: Retriever,
 ) -> AsyncGenerator[ServerSentEvent, None]:
-    """What the tools showed (`data`, `proposal`, `not_allowed`, `unavailable_data`), then
-    `claim` events, then one of `done`, `refusal` or `unavailable`.
+    """What the tools showed (`data`, `proposal`, `needs_target`, `not_allowed`,
+    `unavailable_data`), then `claim` events, then one of `done`, `refusal` or `unavailable`.
 
     The regulation pipeline runs unless the tool step showed something and the planner did not
     also ask for it. No model writes about a proposed action: its part is all the turn says of
-    it, and the claim model sees the question and the excerpts only, never a tool part.
+    it, and the claim model sees the question and the excerpts only, never a tool part (so never
+    the candidates of an action that needs a target).
     The answer is stored before the final event, and also when the stream stops early (the
     client went away): then with what was sent so far.
     """

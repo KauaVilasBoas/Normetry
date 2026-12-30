@@ -8,7 +8,8 @@ quotes it, the question being its text) and the inspection consumer (`inspection
 real `InspectionWorker`, a judge that quotes it). A second chat turn reads records through the
 core's tools (`fakes.FakeCore`, the real MCP client): the marker is in a tool's argument and in its
 result, one call fails, and the delegated token is a marker of its own. A third proposes an
-action whose pending action holds the marker (#277). Every log record is
+action whose pending action holds the marker (#277). A fourth asks which record an action is for:
+the marker is in a candidate's title and in an argument (#278). Every log record is
 captured at DEBUG and every span in an in-memory exporter, through the app's own
 `telemetry.instrument`. The marker must reach the answer, the shown data and the findings, and
 neither marker any of the records or spans.
@@ -195,6 +196,35 @@ def test_the_marker_never_reaches_a_log_record_or_a_span(
             ("done", {}),
         ]
 
+        # A turn whose action needs a target (#278): the marker is in a candidate's title and in
+        # the reason the planner passes. The resolver reads the title and fails, and the user is
+        # shown it.
+        def review_finding(
+            decision: str,
+            note: str | None = None,
+            findingId: str | None = None,  # noqa: N803
+        ) -> str:
+            candidate = {"id": str(uuid4()), "title": f"Sink used by {MARKER}"}
+            return json.dumps(
+                {"needsTarget": True, "argument": "findingId", "candidates": [candidate]}
+            )
+
+        core = FakeCore(
+            {"review_finding": review_finding}, actions=("review_finding",), token=DELEGATED
+        )
+        rejection = {"decision": "reject", "note": f"{MARKER} fixed it"}
+        planner = FakePlanner(("review_finding", rejection), choose_fail=True)
+        chat.use(planner=planner, connect_tools=core.connect)
+        events = chat.events(replace(caller, delegated_token=DELEGATED), conversation, TEXT)
+        asked = {
+            "tool": "review_finding",
+            "title": "Review finding",
+            "candidates": [{"title": f"Sink used by {MARKER}"}],
+        }
+        assert events == [("needs_target", asked), ("done", {})]
+        assert core.calls == [("review_finding", rejection)]
+        assert MARKER in planner.resolved[0][1]
+
         # An inspection of the establishment, as the inspection consumer handles a request.
         inspector = InspectionWorker(
             app_ai,
@@ -236,6 +266,7 @@ def test_the_marker_never_reaches_a_log_record_or_a_span(
     tool_lines = [r.getMessage() for r in caplog.records if r.name.endswith("conversations.tools")]
     assert any("Chat tool list_logs failed" in line for line in tool_lines)
     assert any(line.startswith("Chat tools: offered=") for line in tool_lines)
+    assert "Chat resolver failed: ModelUnavailable" in tool_lines
     # Headers were captured (the tenant's is in a span), the delegated token's only redacted.
     captured = [dict(span.attributes) for span in spans]
     assert any(
