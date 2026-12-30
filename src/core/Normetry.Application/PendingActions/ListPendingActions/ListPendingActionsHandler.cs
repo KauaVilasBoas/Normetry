@@ -1,5 +1,8 @@
 using Normetry.Application.Abstractions;
+using Normetry.Application.Documents;
 using Normetry.Application.Establishments;
+using Normetry.Application.Identity;
+using Normetry.Application.Inspections;
 using Normetry.BuildingBlocks.Cqrs;
 using Normetry.BuildingBlocks.Results;
 using Normetry.Domain.Establishments;
@@ -9,6 +12,9 @@ namespace Normetry.Application.PendingActions.ListPendingActions;
 internal sealed class ListPendingActionsHandler(
     IPendingActionRepository actions,
     IEstablishmentRepository establishments,
+    IDocumentRepository documents,
+    IInspectionRepository inspections,
+    IProfileRepository profiles,
     ICurrentUser user,
     TimeProvider clock
 ) : IQueryHandler<ListPendingActionsQuery, IReadOnlyList<PendingActionResponse>>
@@ -29,11 +35,21 @@ internal sealed class ListPendingActionsHandler(
             }
         }
         var now = clock.GetUtcNow();
-        return found
-            .Where(action => places.ContainsKey(action.EstablishmentId))
-            .Select(action =>
-                PendingActionResponse.From(action, places[action.EstablishmentId], now)
-            )
-            .ToArray();
+        // One set of reads for the whole list: cards on the same inspection share its load.
+        ActionReads reads = new(documents, inspections, profiles, user.Sub);
+        var cards = new List<PendingActionResponse>();
+        foreach (var action in found.Where(action => places.ContainsKey(action.EstablishmentId)))
+        {
+            cards.Add(
+                await PendingActionResponse.FromAsync(
+                    action,
+                    places[action.EstablishmentId],
+                    reads,
+                    now,
+                    cancellationToken
+                )
+            );
+        }
+        return cards;
     }
 }

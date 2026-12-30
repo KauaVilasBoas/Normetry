@@ -64,6 +64,15 @@ public static class Permissions
 
         /// <summary>Proposing an inspection, which starts only when the user confirms it.</summary>
         public const string StartInspection = "mcp.start_inspection";
+
+        /// <summary>Proposing a document's expiry date (the action needs <c>documents.upload</c>).</summary>
+        public const string SetDocumentExpiry = "mcp.set_document_expiry";
+
+        /// <summary>Proposing an action item done or reopened (<c>inspections.review</c>).</summary>
+        public const string SetActionItemStatus = "mcp.set_action_item_status";
+
+        /// <summary>Proposing to accept or reject a finding (<c>inspections.review</c>).</summary>
+        public const string ReviewFinding = "mcp.review_finding";
     }
 
     /// <summary>
@@ -92,6 +101,9 @@ public static class Permissions
         Profiles.Manage,
         Mcp.ListEstablishments,
         Mcp.StartInspection,
+        Mcp.SetDocumentExpiry,
+        Mcp.SetActionItemStatus,
+        Mcp.ReviewFinding,
         Audit.Read,
     ];
 

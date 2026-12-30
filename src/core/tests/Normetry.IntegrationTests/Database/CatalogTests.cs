@@ -369,6 +369,8 @@ public sealed class CatalogTests
         Assert.Contains(applied, id => id.EndsWith("_AddAuditReadPermission"));
         Assert.Contains(applied, id => id.EndsWith("_CreatePendingActions"));
         Assert.Contains(applied, id => id.EndsWith("_AddStartInspectionToolPermission"));
+        Assert.Contains(applied, id => id.EndsWith("_AllowRecordActionsAsPendingActions"));
+        Assert.Contains(applied, id => id.EndsWith("_AddRecordActionToolPermissions"));
         // Lumen's own history is next to its tables, not in public.
         Assert.Equal(
             ["20260714210804_InitialLumenAuthorizationSchemaPostgres"],

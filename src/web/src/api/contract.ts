@@ -11,6 +11,9 @@ export const permissions = {
   mcp: {
     listEstablishments: "mcp.list_establishments",
     startInspection: "mcp.start_inspection",
+    setDocumentExpiry: "mcp.set_document_expiry",
+    reviewFinding: "mcp.review_finding",
+    setActionItemStatus: "mcp.set_action_item_status",
   },
   audit: { read: "audit.read" },
 } as const;
@@ -30,6 +33,10 @@ export const problemCodes = {
   inspectionRunning: "inspection_running",
   inspectionCapacity: "inspection_capacity",
   noIndexedDocuments: "no_indexed_documents",
+  inspectionNotCompleted: "inspection_not_completed",
+  documentNotFound: "document.not_found",
+  findingNotFound: "finding.not_found",
+  actionItemNotFound: "action_item.not_found",
   lastOwner: "profile.last_owner",
   nameTaken: "profile.name_taken",
   pendingActionNotFound: "pending_action.not_found",
@@ -79,8 +86,9 @@ export const sourceTypes = { regulation: "regulation", document: "document" } as
 
 /**
  * An answer part's `type` (`chat-api.md`, Parts): a claim, the organization's records (what a
- * tool returned, a tool the user's profiles do not allow, a result that cannot be shown), or an
- * action proposed for the user to confirm (a reference to the core's pending action).
+ * tool returned, a tool the user's profiles do not allow, a result that cannot be shown), an
+ * action proposed for the user to confirm (a reference to the core's pending action), or an
+ * action whose record the assistant could not tell (the candidates' titles).
  */
 export const partTypes = {
   claim: "claim",
@@ -88,16 +96,22 @@ export const partTypes = {
   notAllowed: "not_allowed",
   unavailableData: "unavailable_data",
   proposal: "proposal",
+  needsTarget: "needs_target",
 } as const;
 
 /** The tools whose `result` has its own renderer; any other gets the generic one. */
 export const tools = { listEstablishments: "list_establishments" } as const;
 
 /** A pending action's `action`: the ones whose Confirm names its verb; any other reads "Confirm". */
-export const actions = { startInspection: "start_inspection" } as const;
+export const actions = {
+  startInspection: "start_inspection",
+  setDocumentExpiry: "set_document_expiry",
+  reviewFinding: "review_finding",
+  setActionItemStatus: "set_action_item_status",
+} as const;
 
 /** The tools that propose an action instead of reading records (their notices say so). */
-export const actionTools: readonly string[] = [actions.startInspection];
+export const actionTools: readonly string[] = Object.values(actions);
 
 /** A pending action's `status`. Expired is derived by the core: pending past its expiry. */
 export const pendingActionStatuses = {
@@ -107,8 +121,13 @@ export const pendingActionStatuses = {
   expired: "Expired",
 } as const;
 
-/** A confirmed action's `result.kind`: what it created, for the link the card offers. */
-export const resultKinds = { inspection: "inspection" } as const;
+/** A confirmed action's `result.kind`: what it created or changed, for the link the card offers. */
+export const resultKinds = {
+  inspection: "inspection",
+  document: "document",
+  finding: "finding",
+  actionItem: "action_item",
+} as const;
 
 /**
  * The events of an answer stream (`chat-api.md`, Stream): one per part, named by its type, then

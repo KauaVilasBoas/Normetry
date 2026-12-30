@@ -2,6 +2,7 @@ using System.Net;
 using System.Net.Http.Json;
 using System.Reflection;
 using System.Text;
+using System.Text.Json;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Normetry.Application.Auditing;
@@ -794,6 +795,14 @@ public sealed class AuditTrailTests
         if (type.IsPrimitive)
         {
             return Convert.ChangeType(1, type);
+        }
+        if (type == typeof(IReadOnlyDictionary<string, JsonElement>))
+        {
+            // A tool call's arguments: the marker as a name and as a value.
+            return new Dictionary<string, JsonElement>
+            {
+                [Marker] = JsonSerializer.SerializeToElement(Marker),
+            };
         }
         if (type.IsGenericType && type.GetGenericTypeDefinition() == typeof(IReadOnlyList<>))
         {

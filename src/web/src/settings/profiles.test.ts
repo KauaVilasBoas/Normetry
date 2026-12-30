@@ -101,6 +101,28 @@ describe("AI agents' tools", () => {
     expect(missingFor(tool, granted)).toEqual(missing);
   });
 
+  it.each([
+    ["mcp.start_inspection", "inspections.run"],
+    ["mcp.set_document_expiry", "documents.upload"],
+    ["mcp.review_finding", "inspections.review"],
+    ["mcp.set_action_item_status", "inspections.review"],
+  ])("%s needs %s, and nothing once it is granted", (action, needed) => {
+    expect(missingFor(action, [action])).toEqual([needed]);
+    expect(missingFor(action, [action, needed])).toEqual([]);
+  });
+
+  it("lists the tools that propose an action in the editor's order", () => {
+    const sent = [
+      "mcp.set_action_item_status",
+      "mcp.review_finding",
+      "mcp.set_document_expiry",
+      "mcp.start_inspection",
+      tool,
+    ];
+
+    expect(groupPermissions(sent)[0].names).toEqual([...sent].reverse());
+  });
+
   it("misses nothing for a tool it does not know", () => {
     expect(missingFor("mcp.new_tool", ["mcp.new_tool"])).toEqual([]);
     expect(missingNote("mcp.new_tool", ["mcp.new_tool"])).toBeUndefined();

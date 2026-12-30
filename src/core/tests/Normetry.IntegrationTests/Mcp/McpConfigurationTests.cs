@@ -404,6 +404,15 @@ public sealed class McpConfigurationTests(ApiFactory factory) : IClassFixture<Ap
         );
         Assert.Contains("list_establishments", registered);
         Assert.Contains("start_inspection", registered);
+        Assert.Subset(
+            registered.ToHashSet(),
+            new HashSet<string>
+            {
+                "set_document_expiry",
+                "set_action_item_status",
+                "review_finding",
+            }
+        );
         // The one exception, by name: the catalog tool, which needs the scope only.
         var catalog = Assert.Single(tools, tool =>
             tool.GetCustomAttribute<McpServerToolAttribute>()!.Name == CapabilityTools.Name

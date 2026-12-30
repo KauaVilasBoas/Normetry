@@ -3,7 +3,8 @@
 Every function takes a connection from tenant_transaction: RLS keeps the tenant to its own rows,
 and each query's user filter keeps a user to their own conversations. Results are the chat API's
 JSON shapes (src/shared/contracts/chat-api.md); stored claims are kept in that shape already, and
-so is what the tools showed (`tool_parts`: data, proposals and notices, conversations/tools.py).
+so is what the tools showed (`tool_parts`: data, proposals, notices, and for an action that
+needs a target the number of candidates, never their titles; conversations/tools.py).
 """
 
 import json
@@ -18,7 +19,7 @@ from normetry_ai.conversations.rewrite import Role, Turn
 
 _SUMMARY = "id, establishment_id, title, updated_at"
 # How a stored part is named in a follow-up's history when its type alone would mislead.
-_MARKERS = {"proposal": "action proposed"}
+_MARKERS = {"proposal": "action proposed", "needs_target": "action needs a target"}
 
 
 class MessageKind(StrEnum):
@@ -53,8 +54,9 @@ def history_text(tool_parts: Sequence[dict[str, Any]], claims: Sequence[dict[str
     """An answer as a follow-up's rewrite sees it: the claims' text, and for what a tool showed
     only a fixed marker with the tool's name (`[data: list_establishments]`, or `[action
     proposed: start_inspection]` for a proposal: no id, and nothing of whether it was confirmed,
-    which this service never learns). Records are never put into a prompt: their text must not
-    steer a model."""
+    which this service never learns; `[action needs a target: review_finding]` for an action
+    whose record was not told, without the candidates' titles). Records are never put into a
+    prompt: their text must not steer a model."""
     markers = [
         f"[{_MARKERS.get(part['type'], part['type'])}: {part['tool']}]" for part in tool_parts
     ]

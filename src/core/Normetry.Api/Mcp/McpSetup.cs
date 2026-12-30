@@ -59,6 +59,7 @@ internal static class McpSetup
             .AddLumenMcp(options => options.RequireAuthorizationOnAllPrimitives = true)
             .WithTools<EstablishmentTools>(Json)
             .WithTools<InspectionTools>(Json)
+            .WithTools<ActionTools>(Json)
             .WithTools<CapabilityTools>(Json);
         builder.Services.AddScoped<TokenEstablishment>();
         builder.Services.AddScoped<TokenConversation>();

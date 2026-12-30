@@ -63,7 +63,20 @@ export type AnswerPart =
       title: string;
     }
   /** A reference to a pending action; `title` is only a label until the core's copy loads. */
-  | { type: typeof partTypes.proposal; id: string; tool: string; title: string };
+  | { type: typeof partTypes.proposal; id: string; tool: string; title: string }
+  /**
+   * An action whose record the assistant could not tell. Live, it carries the candidates' titles:
+   * the tenant's own text, shown as text only, once. A stored one keeps only how many there were
+   * (`candidates` is null). `count` 0: there is nothing the action applies to.
+   */
+  | {
+      type: typeof partTypes.needsTarget;
+      tool: string;
+      title: string;
+      candidates: string[] | null;
+      count: number;
+      readAt: string;
+    };
 
 /**
  * An action the assistant proposed and only the user can confirm (core). `title` and `details`
@@ -78,8 +91,11 @@ export interface PendingAction {
   status: string;
   expiresAt: string;
   decidedAt: string | null;
-  /** What a confirmed action created (`resultKinds`). */
-  result: { kind: string; id: string; establishmentId: string } | null;
+  /**
+   * What a confirmed action created or changed (`resultKinds`); `inspectionId` comes with a
+   * finding and an action item.
+   */
+  result: { kind: string; id: string; establishmentId: string; inspectionId?: string } | null;
 }
 
 export type ConversationMessage =

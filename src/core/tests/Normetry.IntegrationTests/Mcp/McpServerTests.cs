@@ -40,6 +40,13 @@ public sealed class McpServerTests : IAsyncDisposable
     public const string Scope = "mcp:tools";
     private const string ListEstablishments = "list_establishments";
     private const string StartInspection = "start_inspection";
+    private static readonly string[] WriteTools =
+    [
+        StartInspection,
+        "set_document_expiry",
+        "set_action_item_status",
+        "review_finding",
+    ];
     private const string Describe = "describe_capabilities";
     private const string Marker = "Zephyrine Quolmsby";
 
@@ -382,8 +389,8 @@ public sealed class McpServerTests : IAsyncDisposable
             (Token(target.Tenant, target.Owner), [.. AllTools().Except([Describe])]),
             (Token(Guid.Parse(ApiFactory.TenantA), ApiFactory.BistroManager), []),
             (Token(target.Tenant, dataOnly), []),
-            // The write tool needs inspections.run, not establishments.read.
-            (Token(target.Tenant, mcpOnly), [.. ProbeTools.Names, StartInspection]),
+            // The write tools need the permission of their action, not establishments.read.
+            (Token(target.Tenant, mcpOnly), [.. ProbeTools.Names, .. WriteTools]),
             (Token(target.Tenant, Guid.NewGuid().ToString()), []),
         ];
         var registered = api
@@ -439,8 +446,13 @@ public sealed class McpServerTests : IAsyncDisposable
         Assert.Equal("List establishments", list.ProtocolTool.Title);
         Assert.True(list.ProtocolTool.Annotations!.ReadOnlyHint);
         // The chat tells a tool that proposes from one that reads by this.
-        var start = registered.Single(tool => tool.ProtocolTool.Name == StartInspection);
-        Assert.False(start.ProtocolTool.Annotations!.ReadOnlyHint);
+        Assert.All(WriteTools, name =>
+            Assert.False(
+                registered
+                    .Single(tool => tool.ProtocolTool.Name == name)
+                    .ProtocolTool.Annotations!.ReadOnlyHint
+            )
+        );
         await using var owner = await ConnectAsync(api, callers[0].Token);
         Assert.False(
             (await CapabilitiesAsync(owner))

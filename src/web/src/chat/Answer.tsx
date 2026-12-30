@@ -9,7 +9,7 @@ import { Button, CitationChip, Spinner } from "../ui/primitives";
 import { answering, chipId, type Turn } from "./answers";
 import { useWordReveal } from "./conversation";
 import { ProposalPart } from "./ProposalPart";
-import { RecordNotice, RecordPart } from "./RecordPart";
+import { NeedsTargetPart, RecordNotice, RecordPart } from "./RecordPart";
 
 export const SOURCE_PANEL_ID = "source-panel";
 
@@ -175,7 +175,8 @@ function SystemMessage({
 
 /**
  * An answer's parts in arrival order: claims, each with its chips, the organization's records
- * (blocks and notices) and confirmation cards, 12px between claims and 16px around the others. A live answer reveals a
+ * (blocks and notices), confirmation cards and an action's "which one do you mean?", 12px between
+ * claims and 16px around the others. A live answer reveals a
  * claim word by word; the partial text is hidden from screen readers, which get the whole claim
  * beside it, and its chips appear once it is complete. A part waits for every part before it, so
  * nothing reorders; a block or notice then shows whole. Under reduced motion, or from history,
@@ -221,6 +222,12 @@ function Parts({
           return (
             <div key={index} className={gap}>
               <ProposalPart part={part} live={live} {...proposals} />
+            </div>
+          );
+        if (part.type === partTypes.needsTarget)
+          return (
+            <div key={index} className={gap}>
+              <NeedsTargetPart part={part} fade={live} />
             </div>
           );
         if (part.type !== partTypes.claim)

@@ -60,7 +60,7 @@ The frame is the Record block: `--bg-inset`, `--radius-sm`, no border, full widt
   - Title: the core's `title`, 13px/600 `--text-primary`, wrapping. Until the core's copy arrives, the part's `title`. A blank title reads "Action".
   - There is no count.
 - **Details** (padding 0/12): a `<dl>` drawn like the generic record fields, shown only from the core's copy.
-  - Label: 12px `--text-secondary`. Value: 13px `--text-primary`, `wrap-break-word`, tabular.
+  - Label: 12px `--text-secondary`. Value: 13px `--text-primary`, `wrap-break-word`, not tabular: the values are prose (a title, a verdict, a reason), and tabular figures widen a hyphen.
   - From 640px it is a 1:2 grid; below 640px the label sits above the value.
   - Rows are in the order sent. A row without a string label and value is dropped. With no details the list is left out.
 - **Responsibility sentence** (padding 0/12, 12px above): 13px `--text-secondary`, shown only while Confirm is shown.

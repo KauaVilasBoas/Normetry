@@ -8,6 +8,7 @@ using Microsoft.AspNetCore.Hosting.Server.Features;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc.Testing;
 using Microsoft.Extensions.DependencyInjection;
+using ModelContextProtocol.Protocol;
 using Normetry.Api.RateLimiting;
 using Normetry.IntegrationTests.Database;
 using Normetry.IntegrationTests.Documents;
@@ -120,8 +121,8 @@ public sealed class RateLimitingTests
 
         var error = Assert.Throws<InvalidOperationException>(() => api.Services);
 
-        // 20 chat requests a minute, 8 /mcp requests for each.
-        Assert.Equal(160, defaults.McpPerMinute);
+        // 20 chat requests a minute, 9 /mcp requests for each.
+        Assert.Equal(180, defaults.McpPerMinute);
         Assert.Contains("RateLimiting:McpRequestsPerChatMessage", error.Message);
     }
 
@@ -180,6 +181,105 @@ public sealed class RateLimitingTests
         Assert.NotNull(second.Headers.RetryAfter?.Delta);
         Assert.Equal(HttpStatusCode.OK, list.StatusCode);
     }
+
+    [Fact]
+    public async Task Confirmations_have_their_own_limit_sized_like_the_chats()
+    {
+        await using var api = Api(("RateLimiting:ChatPerMinute", "1"));
+        var target = await TestTenants.NewTargetAsync(db);
+        using var client = api.CreateClient(
+            ApiFactory.CreateToken(target.Tenant.ToString(), target.Owner)
+        );
+        var arguments = new Dictionary<string, object?>
+        {
+            ["expiresOn"] = "2027-03-31",
+            ["documentId"] = target.Establishment.ToString(),
+        };
+        var first = await ProposeAsync(api, target, "set_document_expiry", arguments);
+        var second = await ProposeAsync(api, target, "set_document_expiry", arguments);
+
+        using var confirmed = await ConfirmAsync(client, first);
+        using var refused = await ConfirmAsync(client, second);
+        using var button = await client.PostAsync(StartPath(target), null, Ct);
+
+        Assert.Equal(HttpStatusCode.OK, confirmed.StatusCode);
+        await AssertProblemAsync(refused, HttpStatusCode.TooManyRequests, "rate_limited");
+        Assert.NotNull(refused.Headers.RetryAfter?.Delta);
+        // The button that starts an inspection has its own bucket, which no record action spends.
+        Assert.Equal(HttpStatusCode.Accepted, button.StatusCode);
+    }
+
+    [Fact]
+    public async Task Confirming_an_inspection_start_spends_from_the_buttons_limit_too()
+    {
+        await using var api = Api(("RateLimiting:InspectionStartsPerMinute", "1"));
+        var target = await TestTenants.NewTargetAsync(db);
+        using var client = api.CreateClient(
+            ApiFactory.CreateToken(target.Tenant.ToString(), target.Owner)
+        );
+        var first = await ProposeAsync(api, target, "start_inspection", []);
+        var second = await ProposeAsync(api, target, "start_inspection", []);
+        var expiry = await ProposeAsync(
+            api,
+            target,
+            "set_document_expiry",
+            new() { ["expiresOn"] = "2027-03-31", ["documentId"] = target.Establishment.ToString() }
+        );
+
+        using var started = await ConfirmAsync(client, first);
+        using var refused = await ConfirmAsync(client, second);
+        // The button was never pressed: its one start a minute went to the confirmation.
+        using var button = await client.PostAsync(StartPath(target), null, Ct);
+        using var recordAction = await ConfirmAsync(client, expiry);
+
+        Assert.Equal(HttpStatusCode.OK, started.StatusCode);
+        await AssertProblemAsync(refused, HttpStatusCode.TooManyRequests, "rate_limited");
+        Assert.NotNull(refused.Headers.RetryAfter?.Delta);
+        await AssertProblemAsync(button, HttpStatusCode.TooManyRequests, "rate_limited");
+        Assert.Equal(HttpStatusCode.OK, recordAction.StatusCode);
+        // Refused before anything ran: the proposal is still there to confirm later.
+        await using var session = await Session.BeginAsync(
+            db.ConnectionString("app_core"),
+            target.Tenant
+        );
+        Assert.Equal(
+            "Pending",
+            await session.ScalarAsync<string>(
+                "SELECT status FROM core.pending_actions WHERE id = $1",
+                second
+            )
+        );
+    }
+
+    /// <summary>Calls a write tool as the chat does; returns the pending action's id.</summary>
+    private static async Task<Guid> ProposeAsync(
+        WebApplicationFactory<Program> api,
+        TestTenants.Target target,
+        string tool,
+        Dictionary<string, object?> arguments
+    )
+    {
+        await using var chat = await McpServerTests.ConnectAsync(
+            api,
+            McpServerTests.DelegatedToken(
+                api,
+                target.Tenant,
+                target.Owner,
+                establishment: target.Establishment
+            )
+        );
+        var result = await chat.CallToolAsync(tool, arguments, cancellationToken: Ct);
+        Assert.NotEqual(true, result.IsError);
+        return JsonDocument
+            .Parse(
+                string.Concat(result.Content.OfType<TextContentBlock>().Select(block => block.Text))
+            )
+            .RootElement.GetProperty("id")
+            .GetGuid();
+    }
+
+    private static Task<HttpResponseMessage> ConfirmAsync(HttpClient client, Guid id) =>
+        client.PostAsync($"/pending-actions/{id}/confirm", null, Ct);
 
     [Fact]
     public async Task Chat_messages_through_the_gateway_have_their_own_limit_and_a_refused_one_is_not_counted()

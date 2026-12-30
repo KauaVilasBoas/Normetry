@@ -124,6 +124,11 @@ public sealed class PendingActionTests
         var confirmed = await response.Content.ReadFromJsonAsync<JsonElement>(Ct);
         var result = confirmed.GetProperty("result");
         var inspection = result.GetProperty("id").GetGuid();
+        // An inspection is its own link: no inspectionId next to it.
+        Assert.Equal(
+            ["kind", "id", "establishmentId"],
+            result.EnumerateObject().Select(property => property.Name)
+        );
         Assert.Equal(
             (id, "Confirmed", "inspection", target.Establishment),
             (
@@ -747,7 +752,7 @@ public sealed class PendingActionTests
             customize: token => token.Claims["conversation_id"] = conversation.ToString()
         );
 
-    /// <summary>Calls the tool as the chat does; returns the proposal it answers.</summary>
+    /// <summary>Calls the tool as the chat does; returns the card of the proposal it stored.</summary>
     private async Task<JsonElement> ProposeAsync(
         Target target,
         string sub,
@@ -762,7 +767,22 @@ public sealed class PendingActionTests
         );
         var result = await client.CallToolAsync(Tool, cancellationToken: Ct);
         Assert.NotEqual(true, result.IsError);
-        return JsonDocument.Parse(Text(result)).RootElement;
+        // The tool answers the id and nothing else: the card's text never passes through the AI
+        // service. The web app reads the card from the core with the user's own token.
+        var answer = JsonDocument.Parse(Text(result)).RootElement;
+        Assert.Equal(["id"], answer.EnumerateObject().Select(property => property.Name));
+        using var reader = api.CreateClient(
+            ApiFactory.CreateToken(token =>
+            {
+                token.Claims["tenant_id"] = target.Tenant.ToString();
+                token.Claims["sub"] = sub;
+                // Past a proposal's ten minutes, for the tests that move the clock.
+                token.Expires = DateTime.UtcNow.AddMinutes(30);
+            })
+        );
+        return (await ListAsync(reader, conversation)).Single(card =>
+            card.GetProperty("id").GetGuid() == answer.GetProperty("id").GetGuid()
+        );
     }
 
     private async Task<Guid> ProposedIdAsync(Target target, string sub, Guid conversation) =>

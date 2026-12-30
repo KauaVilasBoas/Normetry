@@ -217,21 +217,41 @@ class EchoJudge:
 
 
 PLANNED = Usage(model="claude-haiku-5-5", input_tokens=400, output_tokens=30)
+CHOOSE, CHOOSE_NONE = tools.CHOOSE, tools.NONE
 
 
 class FakePlanner:
     """A PlannerModel that picks the given (tool name, arguments) whatever it is asked, or fails;
-    `calls` holds each call's system prompt, user message and tools."""
+    `calls` holds each call's system prompt, user message and tools.
+
+    It is the resolver too (a call offered only `choose`): it answers `choose`, an id, or a list
+    of picks to return as they are, or fails or hangs there; those calls are in `resolved`."""
 
     def __init__(
-        self, *picks: tuple[str, dict[str, Any]], fail: bool = False, hang: bool = False
+        self,
+        *picks: tuple[str, dict[str, Any]],
+        fail: bool = False,
+        hang: bool = False,
+        choose: Any = CHOOSE_NONE,
+        choose_fail: bool = False,
+        choose_hang: bool = False,
     ) -> None:
         self.picks, self.fail, self.hang = list(picks), fail, hang
+        self.choose, self.choose_fail, self.choose_hang = choose, choose_fail, choose_hang
         self.calls: list[tuple[str, str, list[dict[str, Any]]]] = []
+        self.resolved: list[tuple[str, str, list[dict[str, Any]]]] = []
 
     async def pick(
         self, system: str, user: str, tools: list[dict[str, Any]]
     ) -> tuple[list[tuple[str, dict[str, Any]]], Usage]:
+        if [tool["name"] for tool in tools] == [CHOOSE]:
+            self.resolved.append((system, user, tools))
+            if self.choose_hang:
+                await anyio.sleep_forever()
+            if self.choose_fail:
+                raise ModelUnavailable("overloaded")
+            chosen = self.choose
+            return (chosen if isinstance(chosen, list) else [(CHOOSE, {"id": chosen})]), PLANNED
         self.calls.append((system, user, tools))
         if self.hang:
             await anyio.sleep_forever()

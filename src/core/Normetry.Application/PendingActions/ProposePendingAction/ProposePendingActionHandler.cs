@@ -1,6 +1,9 @@
 using Normetry.Application.Abstractions;
 using Normetry.Application.Auditing;
+using Normetry.Application.Documents;
 using Normetry.Application.Establishments;
+using Normetry.Application.Identity;
+using Normetry.Application.Inspections;
 using Normetry.BuildingBlocks.Cqrs;
 using Normetry.BuildingBlocks.Results;
 using Normetry.Domain.PendingActions;
@@ -10,6 +13,9 @@ namespace Normetry.Application.PendingActions.ProposePendingAction;
 internal sealed class ProposePendingActionHandler(
     IPendingActionRepository actions,
     IEstablishmentRepository establishments,
+    IDocumentRepository documents,
+    IInspectionRepository inspections,
+    IProfileRepository profiles,
     ICurrentUser user,
     ITenantContext tenant,
     IChatAuditOrigin origin,
@@ -33,6 +39,20 @@ internal sealed class ProposePendingActionHandler(
         {
             return found.Error;
         }
+        // Validated and, for an action on a record, resolved to one of the establishment's own
+        // before anything is stored or counted.
+        ActionReads reads = new(documents, inspections, profiles, user.Sub);
+        var arguments = await ProposedActions.ArgumentsAsync(
+            ProposedActions.Of(request.Action),
+            reads,
+            request.EstablishmentId,
+            request.Arguments,
+            cancellationToken
+        );
+        if (!arguments.IsSuccess)
+        {
+            return arguments.Error;
+        }
         var now = clock.GetUtcNow();
         await actions.LockProposalsAsync(user.Sub, cancellationToken);
         if (
@@ -49,10 +69,17 @@ internal sealed class ProposePendingActionHandler(
             request.EstablishmentId,
             request.ConversationId,
             request.Action,
+            arguments.Value,
             now,
             options.Lifetime
         );
         actions.Add(action);
-        return PendingActionResponse.From(action, found.Value, now);
+        return await PendingActionResponse.FromAsync(
+            action,
+            found.Value,
+            reads,
+            now,
+            cancellationToken
+        );
     }
 }

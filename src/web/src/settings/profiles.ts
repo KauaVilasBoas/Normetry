@@ -57,6 +57,9 @@ export const agentArea = areaOf(permissions.mcp.listEstablishments);
 const toolRequirements: Record<string, string[] | undefined> = {
   [permissions.mcp.listEstablishments]: [permissions.establishments.read],
   [permissions.mcp.startInspection]: [permissions.inspections.run],
+  [permissions.mcp.setDocumentExpiry]: [permissions.documents.upload],
+  [permissions.mcp.reviewFinding]: [permissions.inspections.review],
+  [permissions.mcp.setActionItemStatus]: [permissions.inspections.review],
 };
 
 /** What a granted tool still needs; nothing for a tool that is not granted or not known. */

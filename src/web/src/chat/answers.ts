@@ -109,7 +109,10 @@ export function toClaim(value: unknown): Claim | null {
  * record part that is not an object. `title` and `result` are kept as sent, for display as text
  * only. A `data` part without a `result` has nothing to draw, so it shows as not available.
  * `readAt` is the time a `data` part's footer gives. A proposal keeps its reference only (`id`,
- * `tool`, the fallback `title`): the card's content is read from the core.
+ * `tool`, the fallback `title`): the card's content is read from the core. A `needs_target` part
+ * keeps the candidates' non-blank titles when it is live, and only their `count` when it is a
+ * stored one (the titles are not kept with the conversation); one with neither a list nor a count,
+ * or whose list has nothing usable, shows as not available, never as "nothing to apply to".
  */
 export function toPart(type: unknown, value: unknown, readAt: string): AnswerPart | null {
   if (type === partTypes.claim) {
@@ -120,15 +123,29 @@ export function toPart(type: unknown, value: unknown, readAt: string): AnswerPar
     (type !== partTypes.data &&
       type !== partTypes.notAllowed &&
       type !== partTypes.unavailableData &&
-      type !== partTypes.proposal) ||
+      type !== partTypes.proposal &&
+      type !== partTypes.needsTarget) ||
     typeof value !== "object" ||
     value === null
   )
     return null;
-  const { id, tool, title, result } = value as Record<string, unknown>;
+  const { id, tool, title, result, candidates, count } = value as Record<string, unknown>;
   const named = { tool: isString(tool) ? tool : "", title: isString(title) ? title : "" };
   if (type === partTypes.proposal)
     return optionalString(id) ? { type, id: id as string, ...named } : null;
+  if (type === partTypes.needsTarget) {
+    if (!Array.isArray(candidates))
+      return Number.isInteger(count) && (count as number) >= 0
+        ? { type, ...named, candidates: null, count: count as number, readAt }
+        : { type: partTypes.unavailableData, ...named };
+    const titles = (candidates as unknown[]).flatMap((candidate) => {
+      const sent = (candidate as { title?: unknown } | null)?.title;
+      return optionalString(sent) ? [sent as string] : [];
+    });
+    return candidates.length > 0 && titles.length === 0
+      ? { type: partTypes.unavailableData, ...named }
+      : { type, ...named, candidates: titles, count: titles.length, readAt };
+  }
   if (type !== partTypes.data) return { type, ...named };
   return result === undefined
     ? { type: partTypes.unavailableData, ...named }

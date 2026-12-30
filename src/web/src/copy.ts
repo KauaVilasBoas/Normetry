@@ -255,6 +255,21 @@ export const copy = {
       description:
         "Lets the agent prepare a simulated inspection. It starts only after the person confirms it in Normetry.",
     },
+    "mcp.set_document_expiry": {
+      label: "Propose a document's expiry date",
+      description:
+        "Lets the agent see the titles of the establishment's documents and prepare a change to one's expiry date. It is saved only after the person confirms it in Normetry.",
+    },
+    "mcp.review_finding": {
+      label: "Propose a finding review",
+      description:
+        "Lets the agent see the finding titles of the latest inspection and prepare accepting or rejecting one. It is saved only after the person confirms it in Normetry.",
+    },
+    "mcp.set_action_item_status": {
+      label: "Propose an action's status",
+      description:
+        "Lets the agent see the actions of the latest inspection and prepare marking one done or reopening it. It is saved only after the person confirms it in Normetry.",
+    },
   } as Record<string, { label: string; description: string } | undefined>,
   users: {
     title: "Users",
@@ -395,17 +410,29 @@ export const copy = {
       /** Confirm and its working label by the core's action code; any other uses the two above. */
       verbs: {
         start_inspection: { confirm: "Start inspection", working: "Starting…" },
+        set_document_expiry: { confirm: "Save expiry date", working: "Saving…" },
+        review_finding: { confirm: "Save review", working: "Saving…" },
+        set_action_item_status: { confirm: "Update action", working: "Updating…" },
       } as Record<string, { confirm: string; working: string }>,
       cancel: "Cancel",
       cancelling: "Cancelling…",
       expires: "You can confirm until {when}.",
       checking: "Checking the current status…",
       confirmed: "Confirmed.",
-      confirmedInspection: "Confirmed. The inspection was requested.",
+      /** The confirmed title by the core's `result.kind`; any other reads `confirmed`. */
+      confirmedResults: {
+        inspection: "Confirmed. The inspection was requested.",
+        document: "Confirmed. The expiry date was saved.",
+        finding: "Confirmed. The review was saved.",
+        action_item: "Confirmed. The action was updated.",
+      } as Record<string, string>,
       confirmedAt: "You confirmed this on {when}.",
       viewInspection: "View inspection",
+      openDocument: "Open document",
       otherEstablishment:
         "It belongs to another establishment. Switch to it to open the inspection.",
+      otherEstablishmentDocument:
+        "It belongs to another establishment. Switch to it to open the document.",
       cancelled: "Cancelled. Nothing was done.",
       cancelledAt: "You cancelled this on {when}.",
       expired: "Expired. Nothing was done.",
@@ -419,6 +446,18 @@ export const copy = {
       confirmAgain: "Nothing was done. You can confirm again until {when}.",
       noDocumentsTitle: "This establishment has no indexed documents yet.",
       refusedTitle: "Normetry refused this action.",
+      notCompletedTitle: "This inspection can't be reviewed right now.",
+      notCompletedBody:
+        "Findings and actions can be changed only once the inspection has completed.",
+      /** A confirm that can no longer succeed: Confirm goes, Cancel stays. */
+      documentGoneTitle: "This document isn't available anymore.",
+      documentGoneBody:
+        "It may have been deleted. Nothing was done. Cancel this and ask again if you still need it.",
+      findingGoneTitle: "This finding isn't available anymore.",
+      actionItemGoneTitle: "This action isn't available anymore.",
+      recordGoneBody: "Nothing was done. Cancel this and ask again if you still need it.",
+      invalidTitle: "This change can't be saved as proposed.",
+      invalidBody: "Nothing was done. Cancel this and ask again.",
       deniedTitle: "Your profile no longer allows this action.",
       deniedBody: "Nothing was done. An administrator can change that in Settings › Profiles.",
       unreachableTitle: "Couldn't reach Normetry.",
@@ -427,6 +466,68 @@ export const copy = {
       arrived:
         "Proposed action: {title}. Nothing has been done yet. Confirm or cancel it in the conversation.",
       expiredAnnounce: "“{title}” expired. Nothing was done.",
+    },
+    /**
+     * An action whose record the assistant could not tell (`docs/design/chat-more-actions.md` §5):
+     * the question over the candidates' titles, or that there is nothing the action applies to.
+     * By the part's tool; any other takes `other`, with the record block's own title and count.
+     */
+    needsTarget: {
+      couldNotTell: "Normetry couldn't tell which one your message refers to. Nothing was done.",
+      /** Not "reply with its name": only a message that asks for the action gets a card. */
+      askAgain: "Ask again and name it as it appears below.",
+      /** The block's count at the cap: the part has no total, so it must not read as one. */
+      cappedCount: "First {shown}",
+      /** Beyond the cap the core neither lists nor accepts a record, so asking again cannot help. */
+      capped:
+        "Showing the first {shown}. A record beyond these can't be changed from the chat: open it in Normetry.",
+      /** A reopened conversation: the titles are shown once, live, and not kept with it. */
+      couldNotTellThen:
+        "Normetry couldn't tell which one your message referred to. Nothing was done.",
+      notKept: "The list shown then isn't kept. Ask again to see it.",
+      tools: {
+        set_document_expiry: {
+          question: "Which document do you mean?",
+          emptyTitle: "This establishment has no documents.",
+          emptyLine: "There is no expiry date to set. Nothing was done.",
+          heading: "Documents",
+          countOne: "1 document",
+          countOther: "{count} documents",
+        },
+        review_finding: {
+          question: "Which finding do you mean?",
+          emptyTitle: "There are no findings to review.",
+          emptyLine:
+            "Findings come from this establishment's latest completed inspection. Nothing was done.",
+          heading: "Findings from the latest inspection",
+          countOne: "1 finding",
+          countOther: "{count} findings",
+        },
+        set_action_item_status: {
+          question: "Which action do you mean?",
+          emptyTitle: "There are no actions to update.",
+          emptyLine:
+            "Actions come from this establishment's latest completed inspection. Nothing was done.",
+          heading: "Actions from the latest inspection",
+          countOne: "1 action",
+          countOther: "{count} actions",
+        },
+      } as Record<
+        string,
+        {
+          question: string;
+          emptyTitle: string;
+          emptyLine: string;
+          heading: string;
+          countOne: string;
+          countOther: string;
+        }
+      >,
+      other: {
+        question: "Which one do you mean?",
+        emptyTitle: "There is nothing this applies to.",
+        emptyLine: "Nothing was done.",
+      },
     },
   },
   quota: {
