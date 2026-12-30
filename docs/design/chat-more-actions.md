@@ -58,7 +58,7 @@ The second group is new: the card can no longer succeed, because the record is g
 ## 4. A long rejection reason in the details
 
 - The reason is a detail row like any other. The web does not know which row it is, and does not need to.
-- Every `<dd>` keeps `wrap-break-word` and gains `whitespace-pre-wrap`, so line breaks the person typed show as they will be saved.
+- Every `<dd>` keeps `wrap-break-word` and gains `whitespace-pre-wrap`, so line breaks the person typed show as they will be saved. It drops `tabular-nums`: the values are now prose, and tabular figures widen the hyphen of "Non-compliant".
 - Nothing is clamped, truncated or collapsed, and there is no "Show more". The person confirms the whole text, so the whole text is on screen.
 - The card stays unbounded. A 1,000-character reason makes it about 700px tall at 360px, which is accepted: the buttons must never sit inside a scroller.
 - From 640px the row keeps the 1:2 grid; below, the label sits above the value.
@@ -91,13 +91,13 @@ The notice carries the question because a `RecordBlock` header is too quiet for 
 |---|---|
 | Icon, label | `Database`, "Your organization's records" (defaults) |
 | Title | Documents / Findings from the latest inspection / Actions from the latest inspection / Records |
-| Count | 1 document, {count} documents / 1 finding, {count} findings / 1 action, {count} actions / the existing rows pair |
+| Count | the number of titles shown: 1 document, {count} documents / 1 finding, {count} findings / 1 action, {count} actions / the existing rows pair; at the cap, "First 100" for every tool, since the part carries no total |
 | Body | a `<ul>`; each `<li>` at least 36px, padding 8/12, 13px `--text-primary`, `wrap-break-word`, 1px `--border` between rows, no hover |
 | Footer | the existing "Read {when}. These records may have changed since.", stamped as a `data` part is |
 
 - Order is as sent. A candidate without a non-blank string `title` is dropped.
 - **Cap:** at most 100 titles (`MAX_ROWS`, also the core's cap), in the existing 320px scroller with its tab stop when it overflows. The part carries no total, so when 100 titles show, a 12px `--text-secondary` line under them reads: "Showing the first 100. If yours isn't here, ask again with its exact name."
-- A part whose `candidates` is not an array, or whose non-empty list has no usable title, shows the action's `unavailable_data` notice instead. It must not read as "no documents".
+- A part whose `candidates` is not an array, or whose non-empty list has no usable title, shows the `unavailable_data` notice instead: the action line for the three tools, the records line for a tool the web does not know. It must not read as "no documents".
 
 **Icons.**
 
@@ -107,7 +107,7 @@ The notice carries the question because a `RecordBlock` header is too quiet for 
 **Arrival, history, screen reader.**
 
 - It waits for the parts before it and fades in whole, as a record block does. A turn holding only this part is a complete answer, not a refusal. `Answer.tsx` needs its own branch for it: the current default would draw it as a `RecordNotice`.
-- Live only, polite, each said once: the notice's title, then its lines, then the count ("5 documents"). Titles are not read out; the user moves to the list. History is silent.
+- Live only, polite, each said once: the notice's title, then its lines, then the count ("5 documents", or "First 100" at the cap). Titles are not read out; the user moves to the list. History is silent.
 - No `role="status"` or `role="alert"` on the notice. Arrival never moves focus. The only tab stop is an overflowing scroller.
 
 **At 360px.** The content is about 188px wide. Titles of up to 200 characters wrap, the notice wraps, and nothing truncates or scrolls sideways. About six wrapped rows show before the scroller starts.
@@ -146,13 +146,13 @@ Order after "Propose an inspection": document expiry, finding review, action sta
   - the three `permissions.mcp` entries.
 - Every string above goes in `copy.ts`: card strings under `chat.proposal`, the part's under `chat.needsTarget` with one entry per tool, counts as one/other pairs. No sentence is concatenated.
 - No new primitive. `RecordBlock`, `Notice`, `textAction` and `useRefocusWhenGone` are used as they are.
-- `DESIGN.md`: add "a `needs_target` notice with its titles" to the Chat row's list of parts, and link this file from the Ask the Regulation row in §8.
+- `DESIGN.md`: add "a `needs_target` notice with its titles" to the Chat row's list of parts, link this file from the Ask the Regulation row in §8, and add to the Confirmation card row that Confirm, the sentence and the footer also go when the action can no longer succeed.
 
 ## 8. Decisions, and what is not built
 
 1. **A refusal that cannot succeed removes Confirm (§3).** #277 kept Confirm after every rule refusal. For a deleted record or a failed validation that would leave a button that can only fail.
 2. **Only an unrecognised 404 means "no longer available" (§3).** This replaces #277's rule for 404.
-3. **The 100-title line is a guess (§5).** It shows whenever 100 titles arrive, since the part has no total. A `total` on the part would make it exact.
+3. **The 100-title line is a guess (§5).** It shows whenever 100 titles arrive, since the part has no total, and the count then reads "First 100" so it is never taken for one. A `total` on the part would make both exact.
 4. **Not built:**
    - choosing a candidate by pressing it;
    - a second field to tell apart two records with the same title (they show as sent, twice);
