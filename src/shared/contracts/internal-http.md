@@ -72,8 +72,8 @@ The delegated token lets the AI service read the organization's records as the u
 - `NORMETRY_CORE_URL` is the core's internal http address. The AppHost sets it; the AI service does not wait for the core to start. Without it, or when the core does not answer, the turn has no tools.
 - `tools/list` shows only the tools the user may use. The tool `describe_capabilities` (which needs only the token's scope) returns every tool as `{ name, title, description, readOnly, allowed }`, so the chat can tell a tool the user's profile does not allow from one that does not exist. It returns none of the tenant's data.
 - A tool takes the establishment from the token, never from an argument.
-- `/mcp` has its own rate limit in the core, per tenant and user and apart from the limit on the user's other requests: the chat's requests per minute times `RateLimiting:McpRequestsPerChatMessage` (8: the AI service makes at most seven, which are `server/discover`, `tools/list`, `describe_capabilities` and four tool calls, and one is spare), 160 a minute by default. Past it the answer is 429 with `Retry-After`, and the turn goes on without tools. An AI service that makes more requests per message needs that setting raised in the same pull request.
-- Tool results are data of the tenant's records. They are shown to the user as structured data and never go into a model prompt (`chat-api.md`).
+- `/mcp` has its own rate limit in the core, per tenant and user and apart from the limit on the user's other requests: the chat's requests per minute times `RateLimiting:McpRequestsPerChatMessage` (9: the AI service makes at most eight, which are `server/discover`, `tools/list`, `describe_capabilities`, four tool calls and the second call of an action tool with the target the resolver picked, and one is spare), 180 a minute by default. Past it the answer is 429 with `Retry-After`, and the turn goes on without tools. An AI service that makes more requests per message needs that setting raised in the same pull request.
+- Tool results are data of the tenant's records. They are shown to the user as structured data and never go into a model prompt (`chat-api.md`). The one exception is the candidates of an action tool, below (ADR 019).
 - A tool with `readOnly: false` changes nothing but a proposal. `start_inspection` (no arguments; it needs `mcp.start_inspection` and `inspections.run`) stores a pending action for the token's user, establishment and conversation and returns it:
 
   ```json
@@ -93,4 +93,26 @@ The delegated token lets the AI service read the organization's records as the u
   ```
 
   `title` and `details` are written by the core from the stored action and current rows. The AI service reads only `id` from this object, checks that it is a UUID and sends it to the web app in a `proposal` part (`chat-api.md`). It relays no other field and writes no text of its own about the action. It calls at most one tool with `readOnly: false` per message, and treats a tool as one unless `describe_capabilities` says `readOnly: true`. A user with five pending actions gets the tool error `pending_action.too_many: ...`.
-- The AI service cannot confirm or cancel a pending action. The web app does, with the user's own token: `POST /pending-actions/{id}/confirm`, `POST /pending-actions/{id}/cancel` and `GET /pending-actions?conversationId={uuid}` on the core, where the delegated token is a 401. The answers have the shape above, with `status` `Pending`, `Confirmed`, `Cancelled` or `Expired` and, once confirmed, `result` = `{ "kind": "inspection", "id": "uuid", "establishmentId": "uuid" }`.
+- Three write tools act on one record of the token's establishment (ADR 019). Each is called twice:
+
+  | Tool | Permissions | Target argument | Other arguments | Candidates |
+  |---|---|---|---|---|
+  | `set_document_expiry` | `mcp.set_document_expiry`, `documents.upload` | `documentId` | `expiresOn`: `"YYYY-MM-DD"`, or `null` to clear the date. The key is required | the establishment's documents that are not deleted, by title |
+  | `set_action_item_status` | `mcp.set_action_item_status`, `inspections.review` | `actionItemId` | `done`: `true` (done) or `false` (reopen), required | the action items of the establishment's latest completed inspection, in checklist order; the title is the action's text |
+  | `review_finding` | `mcp.review_finding`, `inspections.review` | `findingId` | `decision`: `"accept"` or `"reject"`, required; `note`: the reason, required for a rejection, at most 1000 characters, ignored for an acceptance | the findings of the establishment's latest completed inspection, in checklist order |
+
+  - Without the target argument (absent or `null`) the tool stores nothing and returns the candidates, at most 100, each title cut to 200 characters, in the same order on every call:
+
+    ```json
+    {
+      "needsTarget": true,
+      "argument": "documentId",
+      "candidates": [{ "id": "uuid", "title": "Pest control certificate" }]
+    }
+    ```
+
+    `candidates` can be empty. The other arguments are validated in this call too: a wrong or missing one is the tool error `validation: ...` and no list is returned.
+  - With the target argument the tool returns a pending action of the shape above (`action` is the tool's name) or a tool error. The core accepts the id only when it is one of the candidates it would list. Anything else, such as an unknown id, another establishment's or tenant's, an earlier inspection's or text that is not a UUID, is `document.not_found: ...`, `action_item.not_found: ...` or `finding.not_found: ...`, and nothing is stored. The inspection of a finding or an action item is resolved by the core and is not an argument.
+  - The ids and titles of `candidates` are the only tool result that may go into a model prompt, and only into the resolver call: one call for one action, with the titles escaped and marked as data, whose only outputs are one of those ids or none. The AI service checks that the chosen id is in the list before the second call. The other arguments are the ones from the first call and are sent again unchanged. Candidates never reach the answer model, the rewrite or a later turn, and are not logged or traced.
+  - The card's `details` name the stored record: `Document`, `Current expiry`, `New expiry` (`None` and `Cleared` for no date); `Action`, `Current status`, `New status` (`Open` or `Done`); `Finding`, `Verdict`, `Severity`, `Decision` (`Accept` or `Reject`) and, for a rejection, `Reason`. A record that no longer exists is `No longer available`, without its current values.
+- The AI service cannot confirm or cancel a pending action. The web app does, with the user's own token: `POST /pending-actions/{id}/confirm`, `POST /pending-actions/{id}/cancel` and `GET /pending-actions?conversationId={uuid}` on the core, where the delegated token is a 401. The answers have the shape above, with `status` `Pending`, `Confirmed`, `Cancelled` or `Expired` and, once confirmed, `result` = `{ "kind": "inspection", "id": "uuid", "establishmentId": "uuid" }`. For the actions on a record, `kind` is `document`, `action_item` or `finding`, `id` is that record, and the last two add `"inspectionId": "uuid"`.

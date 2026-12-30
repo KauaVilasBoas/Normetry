@@ -1,6 +1,6 @@
 # 018. Give the chat read tools through the internal MCP server, with a delegated token
 
-- **Status:** Accepted (amends [015](015-lumen-mcp-enforces-mcp-access-over-the-core-permission-store.md): the MCP server serves the product's own chat, not outside Claude clients; amended 2026-12-29: a tool that writes stores a proposal, and only the user confirms it)
+- **Status:** Accepted (amends [015](015-lumen-mcp-enforces-mcp-access-over-the-core-permission-store.md): the MCP server serves the product's own chat, not outside Claude clients; amended 2026-12-29: a tool that writes stores a proposal, and only the user confirms it; one rule relaxed by [019](019-chat-model-sees-candidate-ids-and-titles-to-pick-a-target.md): the ids and titles of an action's candidates reach one model call that picks its target)
 - **Date:** 2026-12-29
 
 ## Context
@@ -20,7 +20,7 @@ The AI service never sees the user's token. The gateway strips it and sends the 
 - The user's own token is still never forwarded.
 - A tool takes the establishment from the token, never from an argument.
 - The tool `describe_capabilities` needs only the scope. It returns every registered tool with `allowed` true or false for the caller, decided by the same authorization the SDK applies to `tools/list`. It returns none of the tenant's data.
-- The chat picks tools in one planner step, from the user's question only. Tool results are shown to the user as structured data and never go back into a model prompt.
+- The chat picks tools in one planner step, from the user's question only. Tool results are shown to the user as structured data and never go back into a model prompt. The one exception came later, in [ADR 019](019-chat-model-sees-candidate-ids-and-titles-to-pick-a-target.md): the ids and titles of one action's candidates go to a call that can only answer one of those ids or none.
 - Outside clients are not served. The realm's `mcp:tools` client scope is removed.
 
 Amendment (2026-12-29, #277), the confirmation rule for tools that write:
@@ -45,7 +45,7 @@ Amendment (2026-12-29, #277), the confirmation rule for tools that write:
 - The key lives in one process. A second API instance would refuse the first one's tokens, and a restart drops the tokens in flight, so a turn in progress loses its tools and falls back to the regulation answer. More than one instance needs a shared key from configuration, which is then a secret to store and rotate.
 - `conversation_id` is the path's conversation segment, and the gateway mints a token only when that segment is a UUID in lower-case 8-4-4-4-12 form. The core does not own conversations and cannot check that this one exists or is the user's. It is there for the audit trail, and no tool may authorize by it.
 - `describe_capabilities` tells a signed-in user the names of tools they may not use. They are in this public repository already.
-- `/mcp` has its own rate limit per tenant and user, outside the global one, so a busy chat does not spend the allowance of the user's own requests. It is the chat limit times the most requests one message makes (by default 20 × 8 = 160 a minute), so a user within the chat limit keeps their tools. A higher cap on tool calls per turn in the AI service needs `RateLimiting:McpRequestsPerChatMessage` raised with it.
+- `/mcp` has its own rate limit per tenant and user, outside the global one, so a busy chat does not spend the allowance of the user's own requests. It is the chat limit times the most requests one message makes (by default 20 × 8 = 160 a minute; 20 × 9 = 180 since ADR 019, whose actions call their tool twice), so a user within the chat limit keeps their tools. A higher cap on tool calls per turn in the AI service needs `RateLimiting:McpRequestsPerChatMessage` raised with it.
 - One planner step with no tool result fed back means text inside a record cannot steer the model. It also means the chat cannot chain tools or reason over what it read. Revisiting that needs its own review of prompt injection through records.
 - Document text can still reach the planner indirectly: earlier claims in the history restate it, the rewrite model reads them, and the planner reads the rewritten question. The worst case is a read tool the same user may already use, shown to that user, or a regulation answer that goes missing. With a write tool the same path ends at a confirmation card: planted text can at most make a card appear, with the core's own words on it, and the action still waits for the person.
 - The confirmed command's audit row names the command (`StartInspection`), also when the confirmation itself refuses (`pending_action.expired`, `permission.denied`). The audit row of a refused proposal names a pending action id that was never stored, because a `chat` row needs one. A confirmation or a cancellation of an id the caller cannot see is a 404 before any command and leaves no row, and the id a client sent is never a row's target.
@@ -56,7 +56,7 @@ Amendment (2026-12-29, #277), the confirmation rule for tools that write:
   - A proposal can be stored and never shown, when the AI service's deadline for the tool step passes during the call. It expires on its own.
   - Planted text can still reach the planner through the rewritten question. The rule that an action comes from the user's own message is a prompt. The confirmation is the control.
   - The delegated scheme is chosen by the `/mcp` path prefix. A test fails when another endpoint gets a route that can match a path under it.
-- A new chat action adds a tool, a permission, a case in `ProposedActions` (its permission, its command, its card text) and a dispatch in `PendingActionConfirmer`. The confirm endpoint carries the inspection start's rate limit, the only action so far.
+- A new chat action adds a tool, a permission, a case in `ProposedActions` (its permission, its command, its card text) and a dispatch in `PendingActionConfirmer`. The confirm endpoint carries the inspection start's rate limit, the only action so far. Since ADR 019 the case in `ProposedActions` also holds the dispatch, and three more actions share that limit.
 - We would revisit this if outside clients come back. They would need an OAuth flow and a second accepted issuer on `/mcp`, and the delegated token would stay as it is.
 
 ## Alternatives considered
