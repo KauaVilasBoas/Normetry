@@ -35,7 +35,7 @@ The product owner decided on 2026-12-29 that the chat's model may see the ids an
   - An action item's "title" is its text, which a reviewer can edit. Whoever holds `inspections.review` can therefore write what the resolver reads for that item. The card and the confirmation are still the control.
   - A proposal names its record. When a newer inspection completes before the confirmation, the proposed finding or action item of the earlier one is still changed, for up to the proposal's ten minutes. A new proposal for it would be refused.
   - A rejection's reason stays in `core.pending_actions.arguments` after the decision. Nothing deletes those rows yet, and `app_core` cannot.
-  - When the resolver picks none, the AI service stores the candidates' titles with the conversation and shows them again to the same user, also after that user lost the read permission, until the conversation is deleted. ADR 018 accepted the same for the records a tool showed.
+  - When the resolver picks none, the user sees the candidates' titles once, in the live answer. The AI service does not store them: the stored part keeps only how many there were, so a reopened conversation shows no title, whatever the user's permissions are by then.
   - The schema migration that adds the three action codes cannot be reverted while a row holds one of them, because a schema migration deletes no rows.
 - We would revisit this if an action needs more than a title to tell records apart (a date, a version), or if the chat should reason over what it read. Both put more of a record into a prompt and need their own review.
 
