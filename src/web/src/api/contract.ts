@@ -11,6 +11,9 @@ export const permissions = {
   mcp: {
     listEstablishments: "mcp.list_establishments",
     startInspection: "mcp.start_inspection",
+    setDocumentExpiry: "mcp.set_document_expiry",
+    reviewFinding: "mcp.review_finding",
+    setActionItemStatus: "mcp.set_action_item_status",
   },
   audit: { read: "audit.read" },
 } as const;

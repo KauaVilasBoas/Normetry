@@ -255,6 +255,21 @@ export const copy = {
       description:
         "Lets the agent prepare a simulated inspection. It starts only after the person confirms it in Normetry.",
     },
+    "mcp.set_document_expiry": {
+      label: "Propose a document's expiry date",
+      description:
+        "Lets the agent see the titles of the establishment's documents and prepare a change to one's expiry date. It is saved only after the person confirms it in Normetry.",
+    },
+    "mcp.review_finding": {
+      label: "Propose a finding review",
+      description:
+        "Lets the agent see the finding titles of the latest inspection and prepare accepting or rejecting one. It is saved only after the person confirms it in Normetry.",
+    },
+    "mcp.set_action_item_status": {
+      label: "Propose an action's status",
+      description:
+        "Lets the agent see the actions of the latest inspection and prepare marking one done or reopening it. It is saved only after the person confirms it in Normetry.",
+    },
   } as Record<string, { label: string; description: string } | undefined>,
   users: {
     title: "Users",

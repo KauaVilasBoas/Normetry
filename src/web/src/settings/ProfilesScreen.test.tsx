@@ -614,6 +614,58 @@ describe("AI agents group", () => {
     ).toBeInTheDocument();
   });
 
+  it("lists the three record actions after Propose an inspection, each with what it needs", async () => {
+    const actions = [
+      "mcp.set_action_item_status",
+      "mcp.review_finding",
+      "mcp.set_document_expiry",
+      "mcp.start_inspection",
+    ];
+    renderSettings(
+      { ...catalog(...actions), ...kitchenWith("chat.ask", ...actions) },
+      { ...kitchenPath, width: 360 },
+    );
+    const card = await editor("Kitchen lead");
+    const group = await within(card).findByRole("group", { name: "AI agents" });
+
+    const names = [
+      "List establishments",
+      "Propose an inspection",
+      "Propose a document's expiry date",
+      "Propose a finding review",
+      "Propose an action's status",
+    ];
+    const boxes = within(group).getAllByRole("checkbox");
+    names.forEach((name, index) => expect(boxes[index]).toHaveAccessibleName(name));
+    const needsUpload = "Won't work yet: this profile also needs “Upload documents”.";
+    const needsReview = "Won't work yet: this profile also needs “Review findings”.";
+    expect(boxes[2]).toHaveAccessibleDescription(
+      `Lets the agent see the titles of the establishment's documents and prepare a change to one's expiry date. It is saved only after the person confirms it in Normetry. ${needsUpload}`,
+    );
+    expect(boxes[3]).toHaveAccessibleDescription(
+      `Lets the agent see the finding titles of the latest inspection and prepare accepting or rejecting one. It is saved only after the person confirms it in Normetry. ${needsReview}`,
+    );
+    expect(boxes[4]).toHaveAccessibleDescription(
+      `Lets the agent see the actions of the latest inspection and prepare marking one done or reopening it. It is saved only after the person confirms it in Normetry. ${needsReview}`,
+    );
+    await expectNoAxeViolations();
+
+    await userEvent.click(within(card).getByRole("checkbox", { name: "Upload documents" }));
+    expect(within(group).queryByText(needsUpload)).toBeNull();
+    expect(
+      screen.getByText("“Propose a document's expiry date” no longer needs anything else."),
+    ).toBeInTheDocument();
+
+    await userEvent.click(within(card).getByRole("checkbox", { name: "Review findings" }));
+    expect(within(group).queryByText(needsReview)).toBeNull();
+    expect(
+      screen.getByText("“Propose a finding review” no longer needs anything else."),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByText("“Propose an action's status” no longer needs anything else."),
+    ).toBeInTheDocument();
+  });
+
   it("does not render without an mcp permission in the catalog", async () => {
     renderSettings({}, kitchenPath);
     const card = await editor("Kitchen lead");
