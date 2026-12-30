@@ -259,6 +259,44 @@ describe("toPart", () => {
   });
 });
 
+describe("toPart, needs_target", () => {
+  const tool = { tool: "set_document_expiry", title: "Set a document's expiry date" };
+
+  it("keeps the candidates' non-blank titles, in order, and nothing else of them", () => {
+    const candidates = [
+      { id: "d-1", title: "Pest control certificate" },
+      { title: " " },
+      { title: 7 },
+      null,
+      "Cleaning SOP",
+      { title: "Pest control certificate" },
+    ];
+
+    expect(toPart("needs_target", { ...tool, candidates, id: "x" }, "t")).toEqual({
+      type: "needs_target",
+      ...tool,
+      candidates: ["Pest control certificate", "Pest control certificate"],
+      readAt: "t",
+    });
+    expect(toPart("needs_target", { ...tool, candidates: [] }, "t")).toEqual({
+      type: "needs_target",
+      ...tool,
+      candidates: [],
+      readAt: "t",
+    });
+  });
+
+  it.each([[undefined], ["Pest control certificate"], [{ title: "One" }], [[{ id: "d-1" }, null]]])(
+    "shows candidates %o as not available, never as nothing to apply to",
+    (candidates) => {
+      expect(toPart("needs_target", { ...tool, candidates }, "t")).toEqual({
+        type: "unavailable_data",
+        ...tool,
+      });
+    },
+  );
+});
+
 describe("toTurns", () => {
   it("pairs questions with their answers and keeps only valid claims", () => {
     const messages = [

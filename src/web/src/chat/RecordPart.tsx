@@ -1,4 +1,4 @@
-import { CircleAlert, Lock } from "lucide-react";
+import { CircleAlert, CircleQuestionMark, Lock, SearchX } from "lucide-react";
 import { memo, useId } from "react";
 import { partTypes } from "../api/contract";
 import { copy, dateTime, format } from "../copy";
@@ -9,11 +9,13 @@ import {
   noticeText,
   partTitle,
   recordView,
+  targetView,
   valueText,
   type DataPart,
   type EstablishmentRow,
   type NoticePart,
   type RecordView,
+  type TargetPart,
 } from "./records";
 
 const cell = "px-3 py-2 align-top text-body";
@@ -70,6 +72,62 @@ export function RecordNotice({ part }: { part: NoticePart }) {
     </Notice>
   );
 }
+
+/**
+ * "Which one do you mean?" (`chat-more-actions.md` §5): the assistant could not tell which record
+ * an action is for, so no card exists. A notice with the question over the candidates' titles in
+ * a record block, or the notice alone when there is nothing the action applies to. The titles are
+ * the tenant's text: plain text nodes, never a control. `fade`: a live answer's.
+ */
+export const NeedsTargetPart = memo(function NeedsTargetPart({
+  part,
+  fade,
+}: {
+  part: TargetPart;
+  fade: boolean;
+}) {
+  const titleId = useId();
+  const { title, lines, block } = targetView(part);
+  const Icon = block ? CircleQuestionMark : SearchX;
+  return (
+    <div className={`flex flex-col gap-2 ${fade ? "motion-safe:animate-fade-in" : ""}`}>
+      <Notice icon={<Icon aria-hidden="true" className="size-4" />} title={title}>
+        {lines.map((text, index) => (
+          <p key={index}>{text}</p>
+        ))}
+      </Notice>
+      {block && (
+        <RecordBlock
+          titleId={titleId}
+          label={copy.chat.recordsLabel}
+          title={block.heading}
+          count={block.count}
+          footer={
+            Number.isNaN(Date.parse(part.readAt))
+              ? undefined
+              : format(copy.chat.recordsReadAt, { when: dateTime(part.readAt) })
+          }
+        >
+          <ul aria-labelledby={titleId}>
+            {block.titles.map((candidate, index) => (
+              <li
+                key={index}
+                className="min-h-9 border-t border-border px-3 py-2 text-body wrap-break-word first:border-t-0"
+              >
+                {candidate}
+              </li>
+            ))}
+          </ul>
+          {block.capped && (
+            <p className="px-3 pt-2 text-small text-text-secondary tabular-nums">
+              {format(copy.chat.needsTarget.capped, { shown: String(MAX_ROWS) })}
+            </p>
+          )}
+        </RecordBlock>
+      )}
+    </div>
+  );
+});
 
 function RecordBody({ view, titleId }: { view: RecordView; titleId: string }) {
   switch (view.kind) {

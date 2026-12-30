@@ -9,6 +9,9 @@ export type NoticePart = Extract<
   { type: typeof partTypes.notAllowed | typeof partTypes.unavailableData }
 >;
 
+/** An action whose record the assistant could not tell, with the candidates' titles. */
+export type TargetPart = Extract<AnswerPart, { type: typeof partTypes.needsTarget }>;
+
 /** A block draws at most this many rows; its count still gives the total. */
 export const MAX_ROWS = 100;
 const MAX_COLUMNS = 6;
@@ -148,10 +151,44 @@ export function noticeText(part: NoticePart) {
 }
 
 /**
- * What the polite region says when a record part arrives in a live answer: a block's title, then
- * its count or its empty line (the rows are not read out); a notice's title, then its line.
+ * How a `needs_target` part is drawn (`chat-more-actions.md` §5): the notice's title and lines
+ * and, with a candidate or more, the block's title, count and at most MAX_ROWS titles. The part
+ * carries no total, so `capped` only says that as many as the cap arrived. The copy is the tool's,
+ * by own entries only; the titles are the tenant's text.
  */
-export function partAnnouncement(part: DataPart | NoticePart): string[] {
+export function targetView({ tool, candidates }: TargetPart) {
+  const say = copy.chat.needsTarget;
+  const named = own(say.tools, tool) ?? {
+    ...say.other,
+    heading: copy.chat.recordsUntitled,
+    countOne: copy.chat.recordsRowsOne,
+    countOther: copy.chat.recordsRowsOther,
+  };
+  if (candidates.length === 0)
+    return { title: named.emptyTitle, lines: [named.emptyLine], block: undefined };
+  const titles = candidates.slice(0, MAX_ROWS);
+  return {
+    title: named.question,
+    lines: [say.couldNotTell, say.reply],
+    block: {
+      heading: named.heading,
+      count: counted(titles.length, named.countOne, named.countOther),
+      titles,
+      capped: titles.length === MAX_ROWS,
+    },
+  };
+}
+
+/**
+ * What the polite region says when a record part arrives in a live answer: a block's title, then
+ * its count or its empty line (the rows are not read out); a notice's title, then its line; for
+ * an action that needs its record, the notice's title and lines, then the count.
+ */
+export function partAnnouncement(part: DataPart | NoticePart | TargetPart): string[] {
+  if (part.type === partTypes.needsTarget) {
+    const { title, lines, block } = targetView(part);
+    return [title, ...lines, ...(block ? [block.count] : [])];
+  }
   if (part.type !== partTypes.data) {
     const notice = noticeText(part);
     return [notice.title, notice.body];

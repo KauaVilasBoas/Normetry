@@ -452,6 +452,59 @@ export const copy = {
         "Proposed action: {title}. Nothing has been done yet. Confirm or cancel it in the conversation.",
       expiredAnnounce: "“{title}” expired. Nothing was done.",
     },
+    /**
+     * An action whose record the assistant could not tell (`docs/design/chat-more-actions.md` §5):
+     * the question over the candidates' titles, or that there is nothing the action applies to.
+     * By the part's tool; any other takes `other`, with the record block's own title and count.
+     */
+    needsTarget: {
+      couldNotTell: "Normetry couldn't tell which one your message refers to. Nothing was done.",
+      reply: "Reply with its name as it appears below.",
+      capped: "Showing the first {shown}. If yours isn't here, reply with its exact name.",
+      tools: {
+        set_document_expiry: {
+          question: "Which document do you mean?",
+          emptyTitle: "This establishment has no documents.",
+          emptyLine: "There is no expiry date to set. Nothing was done.",
+          heading: "Documents",
+          countOne: "1 document",
+          countOther: "{count} documents",
+        },
+        review_finding: {
+          question: "Which finding do you mean?",
+          emptyTitle: "There are no findings to review.",
+          emptyLine:
+            "Findings come from this establishment's latest completed inspection. Nothing was done.",
+          heading: "Findings from the latest inspection",
+          countOne: "1 finding",
+          countOther: "{count} findings",
+        },
+        set_action_item_status: {
+          question: "Which action do you mean?",
+          emptyTitle: "There are no actions to update.",
+          emptyLine:
+            "Actions come from this establishment's latest completed inspection. Nothing was done.",
+          heading: "Actions from the latest inspection",
+          countOne: "1 action",
+          countOther: "{count} actions",
+        },
+      } as Record<
+        string,
+        {
+          question: string;
+          emptyTitle: string;
+          emptyLine: string;
+          heading: string;
+          countOne: string;
+          countOther: string;
+        }
+      >,
+      other: {
+        question: "Which one do you mean?",
+        emptyTitle: "There is nothing this applies to.",
+        emptyLine: "Nothing was done.",
+      },
+    },
   },
   quota: {
     remaining: "{remaining} of {limit} messages left today",

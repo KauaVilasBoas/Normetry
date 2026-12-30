@@ -83,8 +83,9 @@ export const sourceTypes = { regulation: "regulation", document: "document" } as
 
 /**
  * An answer part's `type` (`chat-api.md`, Parts): a claim, the organization's records (what a
- * tool returned, a tool the user's profiles do not allow, a result that cannot be shown), or an
- * action proposed for the user to confirm (a reference to the core's pending action).
+ * tool returned, a tool the user's profiles do not allow, a result that cannot be shown), an
+ * action proposed for the user to confirm (a reference to the core's pending action), or an
+ * action whose record the assistant could not tell (the candidates' titles).
  */
 export const partTypes = {
   claim: "claim",
@@ -92,6 +93,7 @@ export const partTypes = {
   notAllowed: "not_allowed",
   unavailableData: "unavailable_data",
   proposal: "proposal",
+  needsTarget: "needs_target",
 } as const;
 
 /** The tools whose `result` has its own renderer; any other gets the generic one. */

@@ -1482,4 +1482,231 @@ describe("the organization's records", () => {
       await expectNoAxeViolations();
     });
   });
+  describe("an action that needs its record", () => {
+    const documents = ["Pest control certificate", "Cleaning SOP", "Cold room log"];
+    const needs = (titles: unknown[], tool = "set_document_expiry") => ({
+      tool,
+      title: "Set a document's expiry date",
+      candidates: titles.map((title) => ({ id: "leaked-id", title })),
+    });
+    const couldNotTell =
+      "Normetry couldn't tell which one your message refers to. Nothing was done.";
+    const reply = "Reply with its name as it appears below.";
+    const slot = (title: string) =>
+      within(messages()).getByText(title).closest<HTMLElement>(".flex-col")!;
+
+    it("asks which one, lists the titles as text and says it once, without moving focus", async () => {
+      layOut(0);
+      const { stream, routes } = newConversation();
+      renderChat(routes);
+      await ask();
+
+      stream.send("needs_target", needs(documents));
+      stream.send("done", {});
+
+      const group = await block("Documents");
+      const pair = slot("Which document do you mean?");
+      expect(pair).toHaveClass("gap-2", "motion-safe:animate-fade-in");
+      expect(pair).toContainElement(group);
+      expect(within(pair).getByText(couldNotTell)).toBeVisible();
+      expect(within(pair).getByText(reply)).toBeVisible();
+      expect(pair.querySelector("svg.lucide-circle-question-mark")).toHaveAttribute(
+        "aria-hidden",
+        "true",
+      );
+      expect(group).toHaveClass("bg-inset");
+      expect(group.querySelector("svg.lucide-database")).not.toBeNull();
+      expect(within(group).getByText("3 documents")).toBeVisible();
+      expect(group).toHaveAccessibleDescription(
+        /^Read .+, \d{4}, .+\. These records may have changed since\.$/,
+      );
+      const items = within(within(group).getByRole("list", { name: "Documents" })).getAllByRole(
+        "listitem",
+      );
+      expect(items.map((item) => item.textContent)).toEqual(documents);
+      expect(items[1]).toHaveClass("min-h-9", "border-t", "border-border", "first:border-t-0");
+      // The tool's title and the candidates' ids are not shown; nothing can be pressed.
+      expect(answer()).not.toHaveTextContent("Set a document's expiry date");
+      expect(answer()).not.toHaveTextContent("leaked-id");
+      expect(
+        answer().querySelector("a, button, [tabindex], [role='status'], [role='alert']"),
+      ).toBeNull();
+      expect(screen.queryByRole("group", { name: /^Proposed action/ })).toBeNull();
+      // A turn with only this part is an answer, not a refusal.
+      await waitFor(() => expect(answer()).toHaveAttribute("aria-busy", "false"));
+      expect(within(messages()).queryByText(refusalLine)).toBeNull();
+      expect(await composer()).toHaveFocus();
+      expect(announced()).toEqual([
+        `Checking ${regulation}…`,
+        "Which document do you mean?",
+        couldNotTell,
+        reply,
+        "3 documents",
+        "Answer complete.",
+      ]);
+      await expectNoAxeViolations();
+    });
+
+    it("waits for the claim before it", async () => {
+      const { stream, routes } = newConversation();
+      renderChat(routes);
+      await ask();
+
+      stream.send("claim", claim1);
+      stream.send("needs_target", needs(documents));
+
+      expect(await within(messages()).findByText(claim1.text)).toBeInTheDocument();
+      expect(within(messages()).queryByText("Which document do you mean?")).toBeNull();
+      const group = await screen.findByRole(
+        "group",
+        { name: "Your organization's records Documents" },
+        { timeout: 5000 },
+      );
+      expect(slot("Which document do you mean?").parentElement).toHaveClass("mt-4");
+      expect(answer().textContent.indexOf(claim1.text)).toBeLessThan(
+        answer().textContent.indexOf("Which document do you mean?"),
+      );
+      expect(group).toBeVisible();
+    });
+
+    it.each([
+      [
+        "set_document_expiry",
+        "Which document do you mean?",
+        "Documents",
+        "1 document",
+        "This establishment has no documents.",
+        "There is no expiry date to set. Nothing was done.",
+      ],
+      [
+        "review_finding",
+        "Which finding do you mean?",
+        "Findings from the latest inspection",
+        "1 finding",
+        "There are no findings to review.",
+        "Findings come from this establishment's latest completed inspection. Nothing was done.",
+      ],
+      [
+        "set_action_item_status",
+        "Which action do you mean?",
+        "Actions from the latest inspection",
+        "1 action",
+        "There are no actions to update.",
+        "Actions come from this establishment's latest completed inspection. Nothing was done.",
+      ],
+      [
+        "constructor",
+        "Which one do you mean?",
+        "Records",
+        "1 row",
+        "There is nothing this applies to.",
+        "Nothing was done.",
+      ],
+    ])(
+      "shows %s's own copy, with one candidate and with none, quietly from history",
+      async (tool, question, heading, count, emptyTitle, emptyLine) => {
+        openStored([
+          { type: "needs_target", ...needs(["Only one"], tool) },
+          { type: "needs_target", ...needs([], tool) },
+        ]);
+
+        const group = await block(heading);
+        expect(within(messages()).getByText(question)).toBeVisible();
+        expect(within(group).getByText(count)).toBeVisible();
+        expect(within(group).getAllByRole("listitem")).toHaveLength(1);
+        expect(within(group).getByText(snapshot)).toBeVisible();
+        expect(within(group).queryByText(/Showing the first/)).toBeNull();
+        expect(slot(question)).not.toHaveClass("motion-safe:animate-fade-in");
+
+        // None: the notice alone, with the "looked and found nothing" glyph.
+        const empty = slot(emptyTitle);
+        expect(within(empty).getByText(emptyLine)).toBeVisible();
+        expect(empty.querySelector("svg.lucide-search-x")).toHaveAttribute("aria-hidden", "true");
+        expect(empty.querySelector("[role='group'], ul")).toBeNull();
+        expect(within(empty).queryByText(couldNotTell)).toBeNull();
+        expect(screen.getAllByRole("group", { name: /^Your organization's records/ })).toHaveLength(
+          1,
+        );
+        expect(announced()).toEqual([]);
+        await expectNoAxeViolations();
+      },
+    );
+
+    it("shows 100 titles in the scroller with the line that there may be more", async () => {
+      layOut(4000);
+      const many = Array.from({ length: 130 }, (_, index) => `Document ${index + 1}`);
+      openStored([{ type: "needs_target", ...needs(many) }]);
+
+      const group = await block("Documents");
+      expect(within(group).getAllByRole("listitem")).toHaveLength(100);
+      expect(within(group).getByText("100 documents")).toBeVisible();
+      const more = within(group).getByText(
+        "Showing the first 100. If yours isn't here, reply with its exact name.",
+      );
+      const scroller = within(group).getByRole("list").parentElement!;
+      await waitFor(() => expect(scroller).toHaveAttribute("tabindex", "0"));
+      expect(scroller).toHaveClass("max-h-80", "overflow-auto");
+      expect(scroller).toContainElement(more);
+      await expectNoAxeViolations();
+    });
+
+    it("shows a title with markup or a link literally, wrapped at 360px", async () => {
+      const html = '<a href="https://evil.example">Pick me</a><img src=x onerror=alert(1)>';
+      const long = "Temperature log ".repeat(13).slice(0, 200);
+      openStored(
+        [{ type: "needs_target", ...needs([html, "https://evil.example/pick", long, " ", 7]) }],
+        { width: 360 },
+      );
+
+      const group = await block("Documents");
+      const items = within(group).getAllByRole("listitem");
+      expect(items.map((item) => item.textContent)).toEqual([
+        html,
+        "https://evil.example/pick",
+        long,
+      ]);
+      expect(within(group).getByText("3 documents")).toBeVisible();
+      items.forEach((item) => expect(item).toHaveClass("wrap-break-word"));
+      expect(items[0].className).not.toMatch(/cursor|hover|truncate|line-clamp|select-none/);
+      expect(answer().querySelector("a, img, button, [href], [src], [onerror], [tabindex]")).toBe(
+        null,
+      );
+      await expectNoAxeViolations();
+    });
+
+    it.each([
+      ["is not a list", { candidates: "Pest control certificate" }],
+      ["is missing", { candidates: undefined }],
+      ["lists nothing usable", { candidates: [{ id: "d-1" }, { title: " " }, null] }],
+    ])("says the action is not available when candidates %s", async (_, broken) => {
+      openStored([{ type: "needs_target", ...needs([]), ...broken }]);
+
+      expect(
+        await screen.findByText("“Set a document's expiry date” isn't available right now."),
+      ).toBeVisible();
+      expect(
+        within(messages()).getByText(
+          "The action couldn't be prepared. Nothing was done. Ask again in a few minutes.",
+        ),
+      ).toBeVisible();
+      expect(within(messages()).queryByText("This establishment has no documents.")).toBeNull();
+      expect(within(messages()).queryByText(/Which .+ do you mean\?/)).toBeNull();
+    });
+
+    it("shows with the claim before it under reduced motion, its fade a motion-safe utility", async () => {
+      const { stream, routes } = newConversation();
+      renderChat(routes);
+      mockViewport(1280, { reducedMotion: true });
+      await ask();
+
+      stream.send("claim", claim1);
+      stream.send("needs_target", needs(documents));
+
+      // Nothing reveals word by word, so the part is there as soon as the claim is.
+      expect(await block("Documents")).toBeVisible();
+      expect(slot("Which document do you mean?").className).toBe(
+        "flex flex-col gap-2 motion-safe:animate-fade-in",
+      );
+    });
+  });
 });

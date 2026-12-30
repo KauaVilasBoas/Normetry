@@ -63,7 +63,18 @@ export type AnswerPart =
       title: string;
     }
   /** A reference to a pending action; `title` is only a label until the core's copy loads. */
-  | { type: typeof partTypes.proposal; id: string; tool: string; title: string };
+  | { type: typeof partTypes.proposal; id: string; tool: string; title: string }
+  /**
+   * An action whose record the assistant could not tell: the candidates' titles, the tenant's own
+   * text, shown as text only. None: there is nothing the action applies to.
+   */
+  | {
+      type: typeof partTypes.needsTarget;
+      tool: string;
+      title: string;
+      candidates: string[];
+      readAt: string;
+    };
 
 /**
  * An action the assistant proposed and only the user can confirm (core). `title` and `details`
