@@ -9,7 +9,8 @@ real `InspectionWorker`, a judge that quotes it). A second chat turn reads recor
 core's tools (`fakes.FakeCore`, the real MCP client): the marker is in a tool's argument and in its
 result, one call fails, and the delegated token is a marker of its own. A third proposes an
 action whose pending action holds the marker (#277). A fourth asks which record an action is for:
-the marker is in a candidate's title and in an argument (#278). Every log record is
+the marker is in a candidate's title, which is shown live and not stored, and in an argument
+(#278). Every log record is
 captured at DEBUG and every span in an in-memory exporter, through the app's own
 `telemetry.instrument`. The marker must reach the answer, the shown data and the findings, and
 neither marker any of the records or spans.
@@ -224,6 +225,16 @@ def test_the_marker_never_reaches_a_log_record_or_a_span(
         assert events == [("needs_target", asked), ("done", {})]
         assert core.calls == [("review_finding", rejection)]
         assert MARKER in planner.resolved[0][1]
+        # The title was shown once, live. The stored answer holds the count and no title.
+        last = chat.get(caller, conversation).json()["messages"][-1]
+        assert last["parts"] == [
+            {
+                "type": "needs_target",
+                "tool": "review_finding",
+                "title": "Review finding",
+                "count": 1,
+            }
+        ]
 
         # An inspection of the establishment, as the inspection consumer handles a request.
         inspector = InspectionWorker(

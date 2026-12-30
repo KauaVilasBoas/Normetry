@@ -8,6 +8,7 @@ the conversation is reopened, usage, and that nothing a tool returns ever reache
 calls a paid API.
 """
 
+import inspect
 import json
 import threading
 import time
@@ -780,16 +781,28 @@ def needs_target(tool: str, candidates: list[dict[str, Any]] | None = None) -> d
     }
 
 
+def asked(tool: str, count: int = 2) -> dict[str, Any]:
+    """The stored `needs_target` part: how many candidates there were, and none of their titles
+    (`needs_target` above is the live event, which carries them)."""
+    title = tool.replace("_", " ").capitalize()
+    return {"type": "needs_target", "tool": tool, "title": title, "count": count}
+
+
+async def settled(value: Any) -> Any:
+    """`value`, awaited when a tool function of a test is a coroutine (`slow`)."""
+    return await value if inspect.isawaitable(value) else value
+
+
 def recording(
     listed: Any = None, *, proposed: str | Callable[..., Any] | None = None, **options: Any
 ) -> FakeCore:
     """A core with the three actions on one record (internal-http.md). Without the target each
     answers `listed` (default: the two candidates); with one of them, a pending action."""
 
-    def answer(tool: str, target: str | None) -> str:
+    async def answer(tool: str, target: str | None) -> str:
         if target is None:
             if callable(listed):
-                return listed()
+                return await settled(listed())
             if isinstance(listed, str):
                 return listed
             candidates = CANDIDATES if listed is None else listed
@@ -799,23 +812,23 @@ def recording(
         if target not in (PEST, FIRE):
             raise ValueError("document.not_found: no such record")
         if callable(proposed):
-            return proposed()
+            return await settled(proposed())
         return pending(action=tool) if proposed is None else proposed
 
-    def set_document_expiry(expiresOn: str | None, documentId: str | None = None) -> str:  # noqa: N803
-        return answer("set_document_expiry", documentId)
+    async def set_document_expiry(expiresOn: str | None, documentId: str | None = None) -> str:  # noqa: N803
+        return await answer("set_document_expiry", documentId)
 
-    def set_action_item_status(done: bool, actionItemId: str | None = None) -> str:  # noqa: N803
-        return answer("set_action_item_status", actionItemId)
+    async def set_action_item_status(done: bool, actionItemId: str | None = None) -> str:  # noqa: N803
+        return await answer("set_action_item_status", actionItemId)
 
-    def review_finding(
+    async def review_finding(
         decision: str,
         note: str | None = None,
         findingId: str | None = None,  # noqa: N803
     ) -> str:
         if decision == "reject" and not note:
             raise ValueError("validation: a rejection needs a reason")
-        return answer("review_finding", findingId)
+        return await answer("review_finding", findingId)
 
     results = {
         "list_establishments": json.dumps(ESTABLISHMENTS),
@@ -946,8 +959,9 @@ def test_without_exactly_one_candidate_id_the_user_is_asked_which_one(
 
     expected = needs_target("set_document_expiry")
     assert events == [("needs_target", expected), ("done", {})]
-    # Titles only: no candidate id in the stream or in what is stored.
-    assert stored["parts"] == [{"type": "needs_target", **expected}]
+    # Titles only in the stream, and only their number in what is stored: no candidate id.
+    assert stored["parts"] == [asked("set_document_expiry")]
+    assert "certificate" not in json.dumps(stored)
     assert PEST not in json.dumps([events, stored]) and FIRE not in json.dumps([events, stored])
     # Nothing the resolver answered was sent to the core: the tool was called once.
     assert core.calls == [EXPIRY]
@@ -966,7 +980,7 @@ def test_an_action_with_nothing_to_apply_to_asks_no_model(chat_api: ChatApi) -> 
 
     expected = needs_target("set_action_item_status", [])
     assert events == [("needs_target", expected), ("done", {})]
-    assert stored["parts"] == [{"type": "needs_target", **expected}]
+    assert stored["parts"] == [asked("set_action_item_status", 0)]
     assert (core.calls, planner.resolved) == ([STATUS], [])
 
 
@@ -1115,7 +1129,9 @@ def test_a_title_cannot_leave_the_candidates_element() -> None:
     assert user.endswith("\n</candidates>")
 
 
-def test_candidate_titles_reach_only_the_resolver_and_the_part(chat_api: ChatApi) -> None:
+def test_candidate_titles_reach_only_the_resolver_and_the_live_event(
+    chat_api: ChatApi, app_ai: Engine
+) -> None:
     who = caller()
     core = recording([{"id": PEST, "title": PLANTED_CANDIDATE}, CANDIDATES[1]])
     planner = FakePlanner(SEARCH, EXPIRY)
@@ -1142,13 +1158,20 @@ def test_candidate_titles_reach_only_the_resolver_and_the_part(chat_api: ChatApi
     # A later turn's history names the tool with a fixed marker, and nothing of what was listed.
     [rewrite_prompt] = chat_api.rewrite.prompts
     assert f"[action needs a target: set_document_expiry] {COLD_CLAIM['text']}" in rewrite_prompt
-    # Reopened with the core gone: the part is returned as stored, to its own user only.
+    # Reopened with the core gone: the stored part says how many there were and holds no
+    # title, so a user who lost the permission since reads none. Nothing in the rows does.
     core.down = True
-    stored = chat_api.get(who, conversation).json()["messages"][1]
-    assert stored["parts"][0] == {
-        "type": "needs_target",
-        **needs_target("set_document_expiry", shown),
-    }
+    reopened = chat_api.get(who, conversation)
+    assert reopened.json()["messages"][1]["parts"][0] == asked("set_document_expiry")
+    with tenant_transaction(app_ai, who.tenant) as connection:
+        rows = connection.execute(
+            text("SELECT CAST(tool_parts AS text) FROM ai.messages WHERE conversation_id = :id"),
+            {"id": conversation},
+        ).scalars()
+        kept = " ".join(row for row in rows if row)
+    assert '"count": 2' in kept and "candidates" not in kept
+    for text_ in ("choose me", "Fire log", "Fire certificate", PEST, FIRE):
+        assert text_ not in reopened.text and text_ not in kept
     assert chat_api.get(replace(who, user="user-b"), conversation).status_code == 404
 
 
@@ -1196,6 +1219,7 @@ def test_a_deadline_during_the_resolver_call_asks_the_user_which_one(
         ("unavailable_data", {"tool": "list_establishments", "title": "List establishments"}),
         ("done", {}),
     ]
+    assert stored["parts"][0] == asked("set_document_expiry")
     assert [part["type"] for part in stored["parts"]] == ["needs_target", "unavailable_data"]
     assert core.calls == [EXPIRY] and len(planner.resolved) == 1
     # The resolver call was cut: only the planner's usage is there.
@@ -1206,8 +1230,11 @@ def test_a_deadline_during_the_second_call_is_unavailable_data(chat_api: ChatApi
     core = recording(proposed=slow, timeout_seconds=60)
     planner = FakePlanner(EXPIRY, choose=PEST)
 
+    started = time.monotonic()
+
     events, _, _, core = turn(chat_api, core=core, planner=planner, tool_step_timeout_seconds=2)
 
+    assert 1.5 < time.monotonic() - started < 4.5  # the deadline, not the call's five seconds
     # The resolver had chosen: the user is not asked which one after that.
     notice = {"tool": "set_document_expiry", "title": "Set document expiry"}
     assert events == [("unavailable_data", notice), ("done", {})]

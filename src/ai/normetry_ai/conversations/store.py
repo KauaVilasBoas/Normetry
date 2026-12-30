@@ -3,8 +3,8 @@
 Every function takes a connection from tenant_transaction: RLS keeps the tenant to its own rows,
 and each query's user filter keeps a user to their own conversations. Results are the chat API's
 JSON shapes (src/shared/contracts/chat-api.md); stored claims are kept in that shape already, and
-so is what the tools showed (`tool_parts`: data, proposals, the candidates of an action that
-needs a target and notices, conversations/tools.py).
+so is what the tools showed (`tool_parts`: data, proposals, notices, and for an action that
+needs a target the number of candidates, never their titles; conversations/tools.py).
 """
 
 import json

@@ -89,7 +89,7 @@ The chat can show the organization's own records, read from the core through its
 |---|---|---|
 | `data` | `id`, `tool`, `title`, `result` | what one tool call returned |
 | `proposal` | `id`, `tool`, `title` | an action the core stored for the user to confirm; see [Proposed actions](#proposed-actions) |
-| `needs_target` | `tool`, `title`, `candidates` | an action on one record whose record could not be told from the message, so nothing was proposed; see [Actions on one record](#actions-on-one-record) |
+| `needs_target` | `tool`, `title`, `count` (stored), `candidates` (live event only) | an action on one record whose record could not be told from the message, so nothing was proposed; see [Actions on one record](#actions-on-one-record) |
 | `not_allowed` | `tool`, `title` | the question needs a tool that exists and the user's profiles do not allow; nothing was read |
 | `unavailable_data` | `tool`, `title` | the tool was called and its result cannot be shown: the call failed or timed out, the core refused the arguments, the result was not JSON or was too large, or the turn's time for its tools ran out before the call finished. For an action tool: the core refused the proposal (the user already has five pending, the establishment is gone, an argument such as the date or a rejection's reason is missing or invalid) or returned no valid id or no usable list of candidates, so nothing was proposed |
 | `claim` | `text`, `citations` | a [claim](#claim), the same object as in `claims` |
@@ -109,12 +109,7 @@ The chat can show the organization's own records, read from the core through its
 ```
 
 ```json
-{
-  "type": "needs_target",
-  "tool": "set_document_expiry",
-  "title": "Set a document's expiry date",
-  "candidates": [{"title": "Pest control certificate"}, {"title": "Fire safety certificate"}]
-}
+{"type": "needs_target", "tool": "set_document_expiry", "title": "Set a document's expiry date", "count": 2}
 ```
 
 ```json
@@ -159,9 +154,9 @@ Three actions apply to one record of the establishment: `set_document_expiry`, `
 - The AI service asks the core for the candidates, which are the ids and titles of the records the action could apply to for this user and establishment. One more model call, the resolver, sees the user's message and those ids and titles, and can answer only with one of the ids or with none. The titles are in that prompt as data. The AI service checks the answer against the list.
 - With one candidate chosen, the core stores the pending action and the answer carries a `proposal` part, as for any action. The card names the stored record, so a wrong choice shows before anything is confirmed.
 - Otherwise the answer carries a `needs_target` part and nothing is stored in the core. That happens when the resolver answers none because no candidate clearly fits or several could, when it fails or its time runs out, and when there is no candidate at all.
-- `candidates` lists what the action could apply to as `{"title"}` objects, in the core's order: at most 100, each title at most 200 characters. There are no ids: the web app cannot propose the action for a title, and the user answers by sending a new message that names the record and asks for the action again. An empty `candidates` means the establishment has nothing the action applies to. Titles are the tenant's own text: render them as text, never as markup.
+- The live `needs_target` event carries `candidates`: what the action could apply to as `{"title"}` objects, in the core's order, at most 100, each title at most 200 characters. There are no ids: the web app cannot propose the action for a title, and the user answers by sending a new message that names the record and asks for the action again. An empty `candidates` means the establishment has nothing the action applies to. Titles are the tenant's own text: render them as text, never as markup.
 - `title` is the tool's title in the core, as in the notices.
-- The part is a stored copy like a `data` part: reopening the conversation returns the titles as they were listed then, to the user who asked.
+- The list is shown once, live, and never stored. The stored part, which a reopened conversation returns in `parts`, is `{"type": "needs_target", "tool", "title", "count"}` with no `candidates` key. `count` is the number of candidates the event listed, and 0 still means there was nothing the action applies to. A stored title would be returned to the user after they lost the permission to read that record, while the core hides the same text on its cards from then on. The AI service cannot check the permission again on a read, so it keeps no title.
 - A turn that only asked which record ends with `done`, with no claim and no refusal.
 - The candidates reach no other model. The answer model and the rewrite never see them, and a later turn sees only the marker `[action needs a target: set_document_expiry]`.
 
@@ -235,7 +230,7 @@ A citation of one of the establishment's own documents (the conversation's estab
 |---|---|---|
 | `data` | `{"id", "tool", "title", "result"}`: a `data` [part](#parts) without its `type` | zero or more, before any claim: one per tool call that returned records |
 | `proposal` | `{"id", "tool", "title"}`: a `proposal` [part](#parts) without its `type` | at most one, in the place of its tool call among the `data` events: an [action](#proposed-actions) the user can confirm |
-| `needs_target` | `{"tool", "title", "candidates"}`: a `needs_target` [part](#parts) without its `type` | at most one, in the place of its tool call, and never with a `proposal`: an [action on one record](#actions-on-one-record) whose record the user has to name |
+| `needs_target` | `{"tool", "title", "candidates"}`: the candidates' titles, which only this event carries (the stored [part](#parts) has `count` instead) | at most one, in the place of its tool call, and never with a `proposal`: an [action on one record](#actions-on-one-record) whose record the user has to name |
 | `unavailable_data` | `{"tool", "title"}` | in place of `data`, `proposal` or `needs_target`, for a tool call whose result cannot be shown |
 | `not_allowed` | `{"tool", "title"}` | zero or more, after the tool calls and before any claim: a tool the user's profiles do not allow |
 | `claim` | a [claim](#claim) plus `language` (the answer's, `pt` or `en`) | zero or more, in order, each already guarded |

@@ -252,7 +252,7 @@ async def answer_turn(
     client went away): then with what was sent so far.
     """
     claims: list[dict[str, Any]] = []
-    shown: list[dict[str, Any]] = []  # the tool parts sent so far
+    shown: list[dict[str, Any]] = []  # the tool parts sent so far, as they are stored
     language: str | None = None
     ending: Answered | Refused | Unavailable | None = None
     try:
@@ -278,7 +278,7 @@ async def answer_turn(
             timeout_seconds=chat.tool_step_timeout_seconds,
         )
         for part in step.parts:
-            shown.append(part)
+            shown.append(tools.stored(part))  # candidates' titles are sent, never stored
             data = {key: value for key, value in part.items() if key != "type"}
             yield ServerSentEvent(event=part["type"], data=data)
         if step.search:

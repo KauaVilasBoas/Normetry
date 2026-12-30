@@ -153,6 +153,7 @@ class PartType(StrEnum):
     UNAVAILABLE_DATA = "unavailable_data"  # the call failed, or its result could not be shown
     PROPOSAL = "proposal"  # an action stored in the core for the user to confirm: its id only
     # An action whose record could not be told from the message: the candidates' titles, no ids.
+    # Stored without the titles, as their count (`stored`).
     NEEDS_TARGET = "needs_target"
 
 
@@ -325,6 +326,18 @@ async def tool_step(
         dropped,
     )
     return step
+
+
+def stored(part: dict[str, Any]) -> dict[str, Any]:
+    """A part as it is stored with the answer. A `needs_target` part keeps the number of
+    candidates and none of their titles: the list is shown once, live, and a reopened
+    conversation must not show a record's title to a user who has since lost the permission to
+    read it (the core hides the same text on its cards then). Every other part is stored as
+    shown."""
+    if part.get("type") != PartType.NEEDS_TARGET:
+        return part
+    kept = {key: value for key, value in part.items() if key != "candidates"}
+    return {**kept, "count": len(part["candidates"])}
 
 
 def planner_tools(catalog: dict[str, Tool]) -> list[dict[str, Any]]:
