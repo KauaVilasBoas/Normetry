@@ -1,5 +1,75 @@
 # Changelog
 
+## [0.8.0](https://github.com/KauaVilasBoas/Normetry/compare/v0.7.0...v0.8.0) (2026-12-30)
+
+
+### Features
+
+* **ai:** keep the answer prompt from saying an action was done ([449d6ea](https://github.com/KauaVilasBoas/Normetry/commit/449d6ea76e3e142366b1206029c1faa94cfcf58e))
+* **ai:** read the delegated token header in request_context ([c3de7a1](https://github.com/KauaVilasBoas/Normetry/commit/c3de7a1e54488f3d790cf9d9a4f6399c56cecd69))
+* **ai:** show the organization's records in the chat through the core's tools ([9f32aaa](https://github.com/KauaVilasBoas/Normetry/commit/9f32aaa3584e62b6300d7e3f252972971730be89))
+* **ai:** store what the tools showed with an answer ([97061b7](https://github.com/KauaVilasBoas/Normetry/commit/97061b7580c1d8bb5e754cae9c3adb5e6e91e353))
+* **ai:** stream a chat action as a proposal the user confirms ([02c6c46](https://github.com/KauaVilasBoas/Normetry/commit/02c6c462fb8084bb043dff9433e467c996318699))
+* **core:** accept only a delegated token on /mcp, minted per chat message ([e342ed5](https://github.com/KauaVilasBoas/Normetry/commit/e342ed55d6cc301b331ce32cdd050bd881cfb933)), closes [#275](https://github.com/KauaVilasBoas/Normetry/issues/275)
+* **core:** add the append-only audit events table ([f19c9b6](https://github.com/KauaVilasBoas/Normetry/commit/f19c9b62b00a97b9c876bd34d9fadc807fbb422d))
+* **core:** add the audit.read permission ([d0591bc](https://github.com/KauaVilasBoas/Normetry/commit/d0591bc1e543abff44ba6f5ca071d44489515065))
+* **core:** add the describe_capabilities tool and the token's establishment ([31067f2](https://github.com/KauaVilasBoas/Normetry/commit/31067f2a9c3b9428bd2fbe0c3cb0c50b5dd6ff42)), closes [#275](https://github.com/KauaVilasBoas/Normetry/issues/275)
+* **core:** add the mcp.list_establishments permission ([85b0acc](https://github.com/KauaVilasBoas/Normetry/commit/85b0acc3cb7148abe743159d2768822821cd0355))
+* **core:** add the mcp.start_inspection permission ([ba19b22](https://github.com/KauaVilasBoas/Normetry/commit/ba19b22ebc2f9b7a633182a161dc91ec7414ce99))
+* **core:** add the pending actions table under RLS ([68d7835](https://github.com/KauaVilasBoas/Normetry/commit/68d7835df23bd8131ee96ff069ca45557ad84e56))
+* **core:** give the AI service the core's address as NORMETRY_CORE_URL ([33bf0a5](https://github.com/KauaVilasBoas/Normetry/commit/33bf0a5bc978ac057cb467d896cff7afbe4a2681)), closes [#275](https://github.com/KauaVilasBoas/Normetry/issues/275)
+* **core:** let the chat propose an inspection that the user confirms ([078fe45](https://github.com/KauaVilasBoas/Normetry/commit/078fe454e1e5d5742cb48c00f88e950a63f6e04b))
+* **core:** list the audit trail at GET /audit-events ([f27d6c0](https://github.com/KauaVilasBoas/Normetry/commit/f27d6c0d6a237e6efe6212e3115f6b13de770296))
+* **core:** make every command say whether it is audited ([5467be7](https://github.com/KauaVilasBoas/Normetry/commit/5467be7256f281085df7870c527a13bfa96a5919))
+* **core:** serve list_establishments over MCP with Lumen.Mcp ([a6ab2ca](https://github.com/KauaVilasBoas/Normetry/commit/a6ab2ca432cfb52478b21feb360ba95c75cacbb9))
+* **core:** store profiles and permissions in Lumen.Authorization ([0e97cf8](https://github.com/KauaVilasBoas/Normetry/commit/0e97cf877dfb5a2d84cc3918b493fe6f85bf02fe))
+* **core:** write an audit row for every audited command ([e68ecf6](https://github.com/KauaVilasBoas/Normetry/commit/e68ecf6ff3faae40aa3c96bf926cbb3d2db205a6))
+* **infra:** add the mcp:tools client scope to the dev realm ([b329362](https://github.com/KauaVilasBoas/Normetry/commit/b329362224d2a6870d309f6079ba92e9f19589e4))
+* **infra:** create the Lumen schema in the database bootstrap ([770ac36](https://github.com/KauaVilasBoas/Normetry/commit/770ac366732e32b4a18dcf1444da577aeaf983ba))
+* **web:** add an optional note to the checkbox rows ([b7e5a25](https://github.com/KauaVilasBoas/Normetry/commit/b7e5a25a836a4d018cb381d72c077112d807a12c))
+* **web:** add the record block primitive ([bb48530](https://github.com/KauaVilasBoas/Normetry/commit/bb485309a5ec2b995b41de2b11fd762cd23f7ab4))
+* **web:** let a record block take an icon, drop its scroller and be busy ([290123b](https://github.com/KauaVilasBoas/Normetry/commit/290123b6baf03661aef4839c6e41073348707a8d))
+* **web:** list Propose an inspection among a profile's AI agent tools ([d07b57e](https://github.com/KauaVilasBoas/Normetry/commit/d07b57e707bcc1f474b0f522dd7d2d3aa9a0f93a))
+* **web:** name the audit trail permission in the profile editor ([79f0f2a](https://github.com/KauaVilasBoas/Normetry/commit/79f0f2a78e37371013ba60df8a3064c7e2387644))
+* **web:** show a proposed action as a card the user confirms in the chat ([79cf755](https://github.com/KauaVilasBoas/Normetry/commit/79cf7552610d419d39151e526cfd3e44a92f825f))
+* **web:** show the AI agents permission group in the profile editor ([af73159](https://github.com/KauaVilasBoas/Normetry/commit/af73159906382b7e6b64a2b9292ebecf8f939ed3))
+* **web:** show the organization's records in the chat ([0767cce](https://github.com/KauaVilasBoas/Normetry/commit/0767cceb643093dc5be3ac790320ceca3d5849a0)), closes [#275](https://github.com/KauaVilasBoas/Normetry/issues/275)
+
+
+### Bug Fixes
+
+* **ai:** give a chat turn's tool step one deadline ([0d6b9f6](https://github.com/KauaVilasBoas/Normetry/commit/0d6b9f68ba7799225388024e6042feadbed24fb5))
+* **ai:** redact the delegated token header in captured span headers ([00c2b75](https://github.com/KauaVilasBoas/Normetry/commit/00c2b751a6ea4504814931cf6d329b9a7f88f509))
+* **ai:** send the delegated token to the core's own address only ([7edbd40](https://github.com/KauaVilasBoas/Normetry/commit/7edbd40e25a2bb966331f799deec6c1a493bff95))
+* **core:** accept only RS256 on the default bearer scheme ([47eff89](https://github.com/KauaVilasBoas/Normetry/commit/47eff89a226d77c9a62d9399e3759de5f4d1316f)), closes [#275](https://github.com/KauaVilasBoas/Normetry/issues/275)
+* **core:** bound the audit actor to the length of a sub ([86eb4b8](https://github.com/KauaVilasBoas/Normetry/commit/86eb4b865521be653851b464dc2c8dc6edb9f135))
+* **core:** forget an audit row that could not be written ([22389bb](https://github.com/KauaVilasBoas/Normetry/commit/22389bba139fd9bd76a96e0cd6c72583e4ec0e0a))
+* **core:** give /mcp its own rate limit, outside the global one ([09a85b0](https://github.com/KauaVilasBoas/Normetry/commit/09a85b009516bfdca3b8d84904bad492a4236b6e)), closes [#275](https://github.com/KauaVilasBoas/Normetry/issues/275)
+* **core:** give demo users their profiles again on a database from before the Lumen store ([a01240b](https://github.com/KauaVilasBoas/Normetry/commit/a01240b5342b7ee05a427646e727b927a11ed83c))
+* **core:** give Lumen its own connection pool ([4f87190](https://github.com/KauaVilasBoas/Normetry/commit/4f87190d16a1fe3a1297da796ab505b1fecbc328))
+* **core:** give the catalog only to a profile its tenant owns as Owner ([08ba25b](https://github.com/KauaVilasBoas/Normetry/commit/08ba25b18e16492e499c342b96f0c356966c3724))
+* **core:** keep a client's id out of a cancellation's audit row ([88b4daf](https://github.com/KauaVilasBoas/Normetry/commit/88b4dafaaf97ded023374c660a742296ae2da3a5))
+* **core:** leave nothing that can throw in the audit fallback ([96b2565](https://github.com/KauaVilasBoas/Normetry/commit/96b2565fd6e93ba2aa59c05d4fc85e84a4de90e0))
+* **core:** lock a profile's row before reading it in the handlers that change it ([a9b5998](https://github.com/KauaVilasBoas/Normetry/commit/a9b599869997f69435b67dc91c2551306379f77e))
+* **core:** lock the Owner's row before the startup step gives it the catalog ([ea674be](https://github.com/KauaVilasBoas/Normetry/commit/ea674bef1e6ef1ce2fb183c03dc84eaf6e89b294))
+* **core:** mint a delegated token only for a conversation named by a UUID ([c3efc59](https://github.com/KauaVilasBoas/Normetry/commit/c3efc59504c2d640ac80ab6675136c5c6c60c61e)), closes [#275](https://github.com/KauaVilasBoas/Normetry/issues/275)
+* **core:** pass only Lumen's own policy names to Lumen's provider ([5e88da9](https://github.com/KauaVilasBoas/Normetry/commit/5e88da99e71113dea1f53f1266e1a775e3652d0e))
+* **core:** pin YamlDotNet past the advisory that fails the AppHost restore ([f1abaeb](https://github.com/KauaVilasBoas/Normetry/commit/f1abaebb99871950985f5bcc8e92d9dca8e03de3))
+* **core:** re-check the tool's permission when a proposal is confirmed ([f294e30](https://github.com/KauaVilasBoas/Normetry/commit/f294e30c2fc99484da80850bbbc5fb4aaf7a2735))
+* **core:** refuse an unknown MCP tool name before the SDK logs it ([90a761f](https://github.com/KauaVilasBoas/Normetry/commit/90a761fc1efb0aa7a5169305cd9c70def82bd83d))
+* **core:** require the tenant's prefix on a profile and finish after Lumen saved ([97989c7](https://github.com/KauaVilasBoas/Normetry/commit/97989c7d647090b89bc52d6818b93c296152cac3))
+* **core:** show only the tenant's own profiles as held and let a rename take a left-over name ([fb4d577](https://github.com/KauaVilasBoas/Normetry/commit/fb4d577e1222181b9c6259ec4619df3ecd507d8c))
+* **core:** take only a canonical UUID sub as a Lumen user id ([7b1cd4d](https://github.com/KauaVilasBoas/Normetry/commit/7b1cd4d1eef593e40ad137e20587a3bd30356538))
+* **core:** tell a cancelled request from a failed command in the audit trail ([2eea7f7](https://github.com/KauaVilasBoas/Normetry/commit/2eea7f79d14bcc21d9dd608f94cd6725867c467f))
+* **web:** answer every press on a confirmation card and keep its focus ([60a7718](https://github.com/KauaVilasBoas/Normetry/commit/60a7718b877bab0998f9fd6a5b9c747b42c0b52f))
+* **web:** keep a decided card decided when an older read lands after it ([c3eae39](https://github.com/KauaVilasBoas/Normetry/commit/c3eae39f9e1611854a09c46be9d5e7d552e27a39))
+* **web:** set a record's label on its value's baseline ([cd279f2](https://github.com/KauaVilasBoas/Normetry/commit/cd279f2decc626dbd2a2db2d50ca47ad5a8352cc))
+
+
+### Performance Improvements
+
+* **core:** index the count of a user's pending proposals ([1cd4226](https://github.com/KauaVilasBoas/Normetry/commit/1cd422672b91a5bd1d39c1676002dbd22db56b82))
+
 ## [0.7.0](https://github.com/KauaVilasBoas/Normetry/compare/v0.6.0...v0.7.0) (2026-12-03)
 
 
