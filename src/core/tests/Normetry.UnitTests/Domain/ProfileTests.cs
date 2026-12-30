@@ -35,6 +35,9 @@ public sealed class ProfileTests
                     name != Permissions.Profiles.Manage
                     && name != Permissions.Mcp.ListEstablishments
                     && name != Permissions.Mcp.StartInspection
+                    && name != Permissions.Mcp.SetDocumentExpiry
+                    && name != Permissions.Mcp.SetActionItemStatus
+                    && name != Permissions.Mcp.ReviewFinding
                     && name != Permissions.Audit.Read
                 )
                 .Order(StringComparer.Ordinal),

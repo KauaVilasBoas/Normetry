@@ -16,6 +16,7 @@ public sealed class PendingActionTests
             Guid.NewGuid(),
             Guid.NewGuid(),
             action,
+            PendingAction.NoArguments,
             Now,
             Lifetime
         );

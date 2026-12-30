@@ -759,16 +759,16 @@ namespace Normetry.Migrations.Schema
                     b.HasIndex("TenantId", "EstablishmentId")
                         .HasDatabaseName("ix_pending_actions_tenant_id_establishment_id");
 
-                    b.HasIndex("TenantId", "UserSub", "ConversationId", "CreatedAt")
-                        .HasDatabaseName("ix_pending_actions_tenant_id_user_sub_conversation_id_created_");
-
                     b.HasIndex("TenantId", "UserSub", "ExpiresAt")
                         .HasDatabaseName("ix_pending_actions_tenant_id_user_sub_expires_at")
                         .HasFilter("status = 'Pending'");
 
+                    b.HasIndex("TenantId", "UserSub", "ConversationId", "CreatedAt")
+                        .HasDatabaseName("ix_pending_actions_tenant_id_user_sub_conversation_id_created_");
+
                     b.ToTable("pending_actions", "core", t =>
                         {
-                            t.HasCheckConstraint("ck_pending_actions_action", "action IN ('start_inspection')");
+                            t.HasCheckConstraint("ck_pending_actions_action", "action IN ('review_finding', 'set_action_item_status', 'set_document_expiry', 'start_inspection')");
 
                             t.HasCheckConstraint("ck_pending_actions_decided", "(status = 'Pending') = (decided_at IS NULL)");
 

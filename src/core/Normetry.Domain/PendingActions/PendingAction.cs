@@ -68,7 +68,11 @@ public sealed class PendingAction
     /// <summary>What the confirmed command created.</summary>
     public Guid? ResultId { get; private set; }
 
-    /// <summary>A new pending action. The id is the caller's, so a refusal can be audited under it.</summary>
+    /// <summary>
+    /// A new pending action. The id is the caller's, so a refusal can be audited under it.
+    /// <paramref name="arguments"/> is the JSON object the action's registry entry wrote, from
+    /// values the core validated (<see cref="NoArguments"/> for an action that takes none).
+    /// </summary>
     public static PendingAction Propose(
         Guid id,
         Guid tenantId,
@@ -76,6 +80,7 @@ public sealed class PendingAction
         Guid establishmentId,
         Guid conversationId,
         string action,
+        string arguments,
         DateTimeOffset now,
         TimeSpan lifetime
     ) =>
@@ -88,7 +93,9 @@ public sealed class PendingAction
             Names.RequiredId(establishmentId, nameof(establishmentId)),
             Names.RequiredId(conversationId, nameof(conversationId)),
             Names.KnownCode(action, PendingActionKinds.All, nameof(action)),
-            NoArguments,
+            string.IsNullOrWhiteSpace(arguments)
+                ? throw new ArgumentException("A JSON object is required.", nameof(arguments))
+                : arguments,
             PendingActionStatus.Pending,
             now,
             lifetime > TimeSpan.Zero
@@ -134,6 +141,15 @@ public enum PendingActionStatus
 public static class PendingActionKinds
 {
     public const string StartInspection = "start_inspection";
+    public const string SetDocumentExpiry = "set_document_expiry";
+    public const string SetActionItemStatus = "set_action_item_status";
+    public const string ReviewFinding = "review_finding";
 
-    public static readonly IReadOnlySet<string> All = new HashSet<string> { StartInspection };
+    public static readonly IReadOnlySet<string> All = new HashSet<string>
+    {
+        StartInspection,
+        SetDocumentExpiry,
+        SetActionItemStatus,
+        ReviewFinding,
+    };
 }

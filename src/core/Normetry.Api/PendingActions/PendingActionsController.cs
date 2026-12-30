@@ -44,16 +44,21 @@ public sealed class PendingActionsController(
     }
 
     /// <summary>
-    /// Runs the proposed action as its button would, once, and answers the pending action with
+    /// Runs the proposed action as its screen would, once, and answers the pending action with
     /// its <c>result</c>. 409 <c>pending_action.already_decided</c> or
     /// <c>pending_action.expired</c>, 403 <c>permission.denied</c> when the caller no longer
-    /// holds the action's permission, or the action's own refusal (for an inspection: 409
-    /// <c>inspection_running</c>, <c>no_indexed_documents</c>, <c>inspection_capacity</c>, 429
-    /// <c>inspection_quota</c> with <c>Retry-After</c>), after which it is still pending.
+    /// holds the action's permission or its tool's, or the action's own refusal, after which it
+    /// is still pending: for an inspection 409 <c>inspection_running</c>,
+    /// <c>no_indexed_documents</c>, <c>inspection_capacity</c> and 429 <c>inspection_quota</c>
+    /// with <c>Retry-After</c>; for a document's expiry 404 <c>document.not_found</c>; for an
+    /// action item or a finding 404 <c>action_item.not_found</c> or <c>finding.not_found</c> and
+    /// 409 <c>inspection_not_completed</c>.
     /// </summary>
     [HttpPost("{id:guid}/confirm")]
     [HasPermission(Permissions.Chat.Ask)]
-    // The limit of the button that starts an inspection, and its bucket.
+    // One bucket for every confirmation, the one of the button that starts an inspection.
+    // ponytail: the lighter actions share its five a minute; give them their own policy when a
+    // user confirms more cards than that.
     [EnableRateLimiting(RateLimitPolicies.InspectionStart)]
     public async Task<IActionResult> Confirm(Guid id, CancellationToken cancellationToken)
     {

@@ -124,6 +124,11 @@ public sealed class PendingActionTests
         var confirmed = await response.Content.ReadFromJsonAsync<JsonElement>(Ct);
         var result = confirmed.GetProperty("result");
         var inspection = result.GetProperty("id").GetGuid();
+        // An inspection is its own link: no inspectionId next to it.
+        Assert.Equal(
+            ["kind", "id", "establishmentId"],
+            result.EnumerateObject().Select(property => property.Name)
+        );
         Assert.Equal(
             (id, "Confirmed", "inspection", target.Establishment),
             (
