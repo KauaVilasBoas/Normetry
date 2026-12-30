@@ -5,7 +5,7 @@ Adds to [`chat-confirmation-card.md`](chat-confirmation-card.md) (the card) and 
 Two things are new:
 
 - Three more actions on the same card: `set_document_expiry`, `set_action_item_status`, `review_finding`. The core writes the title and details. After Confirm, `result` is `{ kind: "document" | "action_item" | "finding", id, establishmentId, inspectionId? }`.
-- A new answer part, `needs_target` `{ type, tool, title, candidates: [{ title }] }`: the assistant could not tell which record the user meant, or there is nothing the action applies to. No card is shown.
+- A new answer part, `needs_target`: the assistant could not tell which record the user meant, or there is nothing the action applies to. No card is shown. The live stream event is `{ tool, title, candidates: [{ title }] }`; the part stored with the conversation is `{ type, tool, title, count }`, with no titles (§5).
 
 ## 1. Confirm's label (`copy.chat.proposal.verbs`)
 
@@ -104,6 +104,13 @@ The notice carries the question because a `RecordBlock` header is too quiet for 
 - With candidates: `CircleQuestionMark`, 16px, `--text-secondary`. The assistant is asking. `CircleAlert` would read as a fault and `Lock` as a refusal.
 - Empty: `SearchX`, the chat's "looked and found nothing" glyph.
 
+**A reopened conversation.** The titles are the organization's data: they are shown once, live, and are not stored with the conversation, so a person who has since lost the read permission cannot read them again. A stored part carries only `count`.
+
+- `count` above 0: the notice alone, with the tool's "Which … do you mean?" title, `CircleQuestionMark`, and the lines "Normetry couldn't tell which one your message referred to. Nothing was done." and "The list shown then isn't kept. Ask again to see it." No record block.
+- `count` 0: the empty copy above, unchanged.
+- A live part the person keeps on screen stays as it is, titles included, until the conversation is loaded again.
+- A stored part with neither a list nor a whole `count` of 0 or more shows the `unavailable_data` notice.
+
 **Arrival, history, screen reader.**
 
 - It waits for the parts before it and fades in whole, as a record block does. A turn holding only this part is a complete answer, not a refusal. `Answer.tsx` needs its own branch for it: the current default would draw it as a `RecordNotice`.
@@ -153,7 +160,8 @@ Order after "Propose an inspection": document expiry, finding review, action sta
 1. **A refusal that cannot succeed removes Confirm (§3).** #277 kept Confirm after every rule refusal. For a deleted record or a failed validation that would leave a button that can only fail.
 2. **Only an unrecognised 404 means "no longer available" (§3).** This replaces #277's rule for 404.
 3. **The 100-title line is a guess (§5).** It shows whenever 100 titles arrive, since the part has no total, and the count then reads "First 100" so it is never taken for one. A `total` on the part would make both exact.
-4. **Not built:**
+4. **Candidate titles are shown once, live (§5).** They are the organization's data, so they are not stored with the conversation and a reopened one shows the notice alone, saying the list isn't kept. This keeps a title from being read again after the read permission is taken away.
+5. **Not built:**
    - choosing a candidate by pressing it;
    - a second field to tell apart two records with the same title (they show as sent, twice);
    - a link from the Confirmed row to the finding itself;
@@ -185,7 +193,8 @@ Order after "Propose an inspection": document expiry, finding review, action sta
 - [ ] A turn with only this part is not a refusal. A live part fades in after the parts before it, with no fade under reduced motion and none from history.
 - [ ] A live part announces title, lines and count once, politely. History announces nothing. Focus never moves.
 - [ ] At 360px there is no horizontal scroll, and a 200-character title wraps.
-- [ ] axe passes for: with candidates, one candidate, empty, 100 candidates.
+- [ ] A reopened conversation shows the notice alone: the question with "The list shown then isn't kept. Ask again to see it." for a count above 0, the empty copy for 0, and no titles.
+- [ ] axe passes for: with candidates, one candidate, empty, 100 candidates, reopened.
 
 **Profile editor**
 

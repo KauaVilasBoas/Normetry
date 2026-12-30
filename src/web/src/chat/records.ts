@@ -152,12 +152,13 @@ export function noticeText(part: NoticePart) {
 
 /**
  * How a `needs_target` part is drawn (`chat-more-actions.md` §5): the notice's title and lines
- * and, with a candidate or more, the block's title, count and at most MAX_ROWS titles. The part
- * carries no total, so `capped` only says that as many as the cap arrived, and the count then
- * reads "First 100", never as a total. The copy is the tool's,
- * by own entries only; the titles are the tenant's text.
+ * and, for a live part with a candidate or more, the block's title, count and at most MAX_ROWS
+ * titles. The part carries no total, so `capped` only says that as many as the cap arrived, and
+ * the count then reads "First 100", never as a total. A stored part has no titles (they are shown
+ * once, live): the notice alone, which says so. `asks`: a question, not "nothing to apply to".
+ * The copy is the tool's, by own entries only; the titles are the tenant's text.
  */
-export function targetView({ tool, candidates }: TargetPart) {
+export function targetView({ tool, candidates, count }: TargetPart) {
   const say = copy.chat.needsTarget;
   const named = own(say.tools, tool) ?? {
     ...say.other,
@@ -165,11 +166,19 @@ export function targetView({ tool, candidates }: TargetPart) {
     countOne: copy.chat.recordsRowsOne,
     countOther: copy.chat.recordsRowsOther,
   };
-  if (candidates.length === 0)
-    return { title: named.emptyTitle, lines: [named.emptyLine], block: undefined };
+  if (count === 0)
+    return { asks: false, title: named.emptyTitle, lines: [named.emptyLine], block: undefined };
+  if (candidates === null)
+    return {
+      asks: true,
+      title: named.question,
+      lines: [say.couldNotTellThen, say.notKept],
+      block: undefined,
+    };
   const titles = candidates.slice(0, MAX_ROWS);
   const capped = titles.length === MAX_ROWS;
   return {
+    asks: true,
     title: named.question,
     lines: [say.couldNotTell, say.askAgain],
     block: {

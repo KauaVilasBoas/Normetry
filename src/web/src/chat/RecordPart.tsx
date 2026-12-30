@@ -76,8 +76,9 @@ export function RecordNotice({ part }: { part: NoticePart }) {
 /**
  * "Which one do you mean?" (`chat-more-actions.md` §5): the assistant could not tell which record
  * an action is for, so no card exists. A notice with the question over the candidates' titles in
- * a record block, or the notice alone when there is nothing the action applies to. The titles are
- * the tenant's text: plain text nodes, never a control. `fade`: a live answer's.
+ * a record block, or the notice alone when there is nothing the action applies to or the part is
+ * a stored one, whose titles are not kept. The titles are the tenant's text: plain text nodes,
+ * never a control. `fade`: a live answer's.
  */
 export const NeedsTargetPart = memo(function NeedsTargetPart({
   part,
@@ -87,8 +88,8 @@ export const NeedsTargetPart = memo(function NeedsTargetPart({
   fade: boolean;
 }) {
   const titleId = useId();
-  const { title, lines, block } = targetView(part);
-  const Icon = block ? CircleQuestionMark : SearchX;
+  const { asks, title, lines, block } = targetView(part);
+  const Icon = asks ? CircleQuestionMark : SearchX;
   return (
     <div className={`flex flex-col gap-2 ${fade ? "motion-safe:animate-fade-in" : ""}`}>
       <Notice icon={<Icon aria-hidden="true" className="size-4" />} title={title}>

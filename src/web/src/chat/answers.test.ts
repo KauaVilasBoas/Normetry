@@ -276,14 +276,32 @@ describe("toPart, needs_target", () => {
       type: "needs_target",
       ...tool,
       candidates: ["Pest control certificate", "Pest control certificate"],
+      count: 2,
       readAt: "t",
     });
     expect(toPart("needs_target", { ...tool, candidates: [] }, "t")).toEqual({
       type: "needs_target",
       ...tool,
       candidates: [],
+      count: 0,
       readAt: "t",
     });
+  });
+
+  it("keeps only the count of a stored part, whose titles are not kept", () => {
+    expect(toPart("needs_target", { ...tool, count: 4 }, "t")).toEqual({
+      type: "needs_target",
+      ...tool,
+      candidates: null,
+      count: 4,
+      readAt: "t",
+    });
+    expect(toPart("needs_target", { ...tool, count: 0 }, "t")).toMatchObject({ count: 0 });
+    for (const count of ["4", -1, 2.5, null])
+      expect(toPart("needs_target", { ...tool, count }, "t")).toEqual({
+        type: "unavailable_data",
+        ...tool,
+      });
   });
 
   it.each([[undefined], ["Pest control certificate"], [{ title: "One" }], [[{ id: "d-1" }, null]]])(

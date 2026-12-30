@@ -1492,6 +1492,14 @@ describe("the organization's records", () => {
     const couldNotTell =
       "Normetry couldn't tell which one your message refers to. Nothing was done.";
     const reply = "Ask again and name it as it appears below.";
+    /** A new conversation whose answer streams these `needs_target` events, then ends. */
+    async function streamed(parts: object[], options?: { width?: number }) {
+      const { stream, routes } = newConversation();
+      renderChat(routes, options);
+      await ask();
+      parts.forEach((part) => stream.send("needs_target", part));
+      stream.send("done", {});
+    }
     const slot = (title: string) =>
       within(messages()).getByText(title).closest<HTMLElement>(".flex-col")!;
 
@@ -1603,20 +1611,15 @@ describe("the organization's records", () => {
         "Nothing was done.",
       ],
     ])(
-      "shows %s's own copy, with one candidate and with none, quietly from history",
+      "shows %s's own copy, with one candidate and with none",
       async (tool, question, heading, count, emptyTitle, emptyLine) => {
-        openStored([
-          { type: "needs_target", ...needs(["Only one"], tool) },
-          { type: "needs_target", ...needs([], tool) },
-        ]);
+        await streamed([needs(["Only one"], tool), needs([], tool)]);
 
         const group = await block(heading);
         expect(within(messages()).getByText(question)).toBeVisible();
         expect(within(group).getByText(count)).toBeVisible();
         expect(within(group).getAllByRole("listitem")).toHaveLength(1);
-        expect(within(group).getByText(snapshot)).toBeVisible();
         expect(within(group).queryByText(/Showing the first/)).toBeNull();
-        expect(slot(question)).not.toHaveClass("motion-safe:animate-fade-in");
 
         // None: the notice alone, with the "looked and found nothing" glyph.
         const empty = slot(emptyTitle);
@@ -1627,15 +1630,17 @@ describe("the organization's records", () => {
         expect(screen.getAllByRole("group", { name: /^Your organization's records/ })).toHaveLength(
           1,
         );
-        expect(announced()).toEqual([]);
+        expect(announced()).toEqual(
+          expect.arrayContaining([question, couldNotTell, reply, count, emptyTitle, emptyLine]),
+        );
         await expectNoAxeViolations();
       },
     );
 
-    it("shows 100 titles in the scroller with the line that there may be more", async () => {
+    it("shows 100 titles in the scroller, with the line that there may be more", async () => {
       layOut(4000);
       const many = Array.from({ length: 130 }, (_, index) => `Document ${index + 1}`);
-      openStored([{ type: "needs_target", ...needs(many) }]);
+      await streamed([needs(many)]);
 
       const group = await block("Documents");
       expect(within(group).getAllByRole("listitem")).toHaveLength(100);
@@ -1645,6 +1650,7 @@ describe("the organization's records", () => {
       const more = within(group).getByText(
         "Showing the first 100. If yours isn't here, ask again with its exact name.",
       );
+      expect(announced()).toContain("First 100");
       const scroller = within(group).getByRole("list").parentElement!;
       await waitFor(() => expect(scroller).toHaveAttribute("tabindex", "0"));
       expect(scroller).toHaveClass("max-h-80", "overflow-auto");
@@ -1655,10 +1661,7 @@ describe("the organization's records", () => {
     it("shows a title with markup or a link literally, wrapped at 360px", async () => {
       const html = '<a href="https://evil.example">Pick me</a><img src=x onerror=alert(1)>';
       const long = "Temperature log ".repeat(13).slice(0, 200);
-      openStored(
-        [{ type: "needs_target", ...needs([html, "https://evil.example/pick", long, " ", 7]) }],
-        { width: 360 },
-      );
+      await streamed([needs([html, "https://evil.example/pick", long, " ", 7])], { width: 360 });
 
       const group = await block("Documents");
       const items = within(group).getAllByRole("listitem");
@@ -1681,10 +1684,12 @@ describe("the organization's records", () => {
       ["is missing", { candidates: undefined }],
       ["lists nothing usable", { candidates: [{ id: "d-1" }, { title: " " }, null] }],
     ])("says the action is not available when candidates %s", async (_, broken) => {
-      openStored([{ type: "needs_target", ...needs([]), ...broken }]);
+      await streamed([{ ...needs([]), ...broken }]);
 
       expect(
-        await screen.findByText("“Set a document's expiry date” isn't available right now."),
+        await within(messages()).findByText(
+          "“Set a document's expiry date” isn't available right now.",
+        ),
       ).toBeVisible();
       expect(
         within(messages()).getByText(
@@ -1693,6 +1698,71 @@ describe("the organization's records", () => {
       ).toBeVisible();
       expect(within(messages()).queryByText("This establishment has no documents.")).toBeNull();
       expect(within(messages()).queryByText(/Which .+ do you mean\?/)).toBeNull();
+    });
+
+    describe("in a reopened conversation", () => {
+      const stored = (count: unknown, tool = "set_document_expiry") => ({
+        type: "needs_target",
+        tool,
+        title: "Set a document's expiry date",
+        count,
+      });
+      const then = "Normetry couldn't tell which one your message referred to. Nothing was done.";
+      const notKept = "The list shown then isn't kept. Ask again to see it.";
+
+      it.each([
+        ["set_document_expiry", "Which document do you mean?"],
+        ["review_finding", "Which finding do you mean?"],
+        ["set_action_item_status", "Which action do you mean?"],
+        ["constructor", "Which one do you mean?"],
+      ])("shows %s's question alone: the titles are not kept", async (tool, question) => {
+        const fetch = openStored([stored(3, tool)]);
+
+        const notice = slot((await screen.findByText(question)).textContent);
+        expect(within(notice).getByText(then)).toBeVisible();
+        expect(within(notice).getByText(notKept)).toBeVisible();
+        expect(notice.querySelector("svg.lucide-circle-question-mark")).toHaveAttribute(
+          "aria-hidden",
+          "true",
+        );
+        expect(notice).not.toHaveClass("motion-safe:animate-fade-in");
+        // No record block, no list, nothing to press, nothing said, nothing read again.
+        expect(screen.queryByRole("group", { name: /^Your organization's records/ })).toBeNull();
+        expect(answer().querySelector("ul, a, button, [tabindex], [role='status']")).toBeNull();
+        expect(within(messages()).queryByText(couldNotTell)).toBeNull();
+        expect(within(messages()).queryByText(reply)).toBeNull();
+        expect(within(messages()).queryByText(refusalLine)).toBeNull();
+        expect(announced()).toEqual([]);
+        expect(fetch.mock.calls.map(([input]) => input)).not.toContain("/api/documents");
+        await expectNoAxeViolations();
+      });
+
+      it("says there is nothing the action applies to for a count of none", async () => {
+        openStored([stored(0)]);
+
+        const empty = slot(
+          (await screen.findByText("This establishment has no documents.")).textContent,
+        );
+        expect(
+          within(empty).getByText("There is no expiry date to set. Nothing was done."),
+        ).toBeVisible();
+        expect(empty.querySelector("svg.lucide-search-x")).not.toBeNull();
+        expect(within(messages()).queryByText(notKept)).toBeNull();
+        await expectNoAxeViolations();
+      });
+
+      it.each([[undefined], ["3"], [-1], [1.5], [null]])(
+        "says the action is not available for the count %o",
+        async (count) => {
+          openStored([stored(count)]);
+
+          expect(
+            await screen.findByText("“Set a document's expiry date” isn't available right now."),
+          ).toBeVisible();
+          expect(within(messages()).queryByText(/Which .+ do you mean\?/)).toBeNull();
+          expect(within(messages()).queryByText("This establishment has no documents.")).toBeNull();
+        },
+      );
     });
 
     it("shows with the claim before it under reduced motion, its fade a motion-safe utility", async () => {

@@ -479,6 +479,10 @@ export const copy = {
       /** The block's count at the cap: the part has no total, so it must not read as one. */
       cappedCount: "First {shown}",
       capped: "Showing the first {shown}. If yours isn't here, ask again with its exact name.",
+      /** A reopened conversation: the titles are shown once, live, and not kept with it. */
+      couldNotTellThen:
+        "Normetry couldn't tell which one your message referred to. Nothing was done.",
+      notKept: "The list shown then isn't kept. Ask again to see it.",
       tools: {
         set_document_expiry: {
           question: "Which document do you mean?",
