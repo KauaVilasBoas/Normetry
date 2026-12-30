@@ -476,6 +476,8 @@ export const copy = {
       couldNotTell: "Normetry couldn't tell which one your message refers to. Nothing was done.",
       /** Not "reply with its name": only a message that asks for the action gets a card. */
       askAgain: "Ask again and name it as it appears below.",
+      /** The block's count at the cap: the part has no total, so it must not read as one. */
+      cappedCount: "First {shown}",
       capped: "Showing the first {shown}. If yours isn't here, ask again with its exact name.",
       tools: {
         set_document_expiry: {

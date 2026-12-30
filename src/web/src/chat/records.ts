@@ -153,7 +153,8 @@ export function noticeText(part: NoticePart) {
 /**
  * How a `needs_target` part is drawn (`chat-more-actions.md` §5): the notice's title and lines
  * and, with a candidate or more, the block's title, count and at most MAX_ROWS titles. The part
- * carries no total, so `capped` only says that as many as the cap arrived. The copy is the tool's,
+ * carries no total, so `capped` only says that as many as the cap arrived, and the count then
+ * reads "First 100", never as a total. The copy is the tool's,
  * by own entries only; the titles are the tenant's text.
  */
 export function targetView({ tool, candidates }: TargetPart) {
@@ -167,14 +168,17 @@ export function targetView({ tool, candidates }: TargetPart) {
   if (candidates.length === 0)
     return { title: named.emptyTitle, lines: [named.emptyLine], block: undefined };
   const titles = candidates.slice(0, MAX_ROWS);
+  const capped = titles.length === MAX_ROWS;
   return {
     title: named.question,
     lines: [say.couldNotTell, say.askAgain],
     block: {
       heading: named.heading,
-      count: counted(titles.length, named.countOne, named.countOther),
+      count: capped
+        ? format(say.cappedCount, { shown: String(MAX_ROWS) })
+        : counted(titles.length, named.countOne, named.countOther),
       titles,
-      capped: titles.length === MAX_ROWS,
+      capped,
     },
   };
 }

@@ -1639,7 +1639,9 @@ describe("the organization's records", () => {
 
       const group = await block("Documents");
       expect(within(group).getAllByRole("listitem")).toHaveLength(100);
-      expect(within(group).getByText("100 documents")).toBeVisible();
+      // The part has no total: the count must not read as one.
+      expect(within(group).getByText("First 100")).toBeVisible();
+      expect(within(group).queryByText("100 documents")).toBeNull();
       const more = within(group).getByText(
         "Showing the first 100. If yours isn't here, ask again with its exact name.",
       );
