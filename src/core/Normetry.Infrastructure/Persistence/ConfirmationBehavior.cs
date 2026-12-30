@@ -69,12 +69,12 @@ internal sealed class ConfirmationBehavior<TRequest, TResult>(
         }
         var kind = ProposedActions.Of(action.Action);
         // Lumen's cached answer, which a profile or assignment change drops: the permissions are
-        // the ones of this moment, not of the proposal's. Both, as for the proposal: taking the
+        // the ones of this moment, not of the proposal's. All the action requires, as for the proposal: taking the
         // chat's actions from a profile stops what the chat already proposed.
         var permissions = await services
             .GetRequiredService<IProfileRepository>()
             .GetPermissionsAsync(user, cancellationToken);
-        foreach (var permission in new[] { kind.Permission, kind.ToolPermission })
+        foreach (var permission in kind.Required)
         {
             if (!permissions.Contains(permission))
             {

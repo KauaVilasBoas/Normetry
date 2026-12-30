@@ -19,7 +19,9 @@ namespace Normetry.Api.Mcp;
 /// dispatches its action's command: each stores a pending action the user confirms (ADR 018).
 /// Called without its target, a tool stores nothing and answers the establishment's candidates
 /// (ids and titles) under <c>needsTarget</c>; called with it, the core accepts the id only when
-/// it is one of those candidates. The establishment and the conversation are the token's, and a
+/// it is one of those candidates, and answers the pending action's id and nothing else
+/// (<see cref="ProposedAction"/>). A candidate's title is the record's own data, so each tool
+/// also needs the read permission of its record's area, checked on every call like the others. The establishment and the conversation are the token's, and a
 /// finding's or an action item's inspection is resolved by the core, never an argument. The
 /// parameters declare each tool's schema; the values are read from the call's own arguments
 /// (<see cref="ProposedActions"/> validates them), which also tells a missing argument from a
@@ -33,9 +35,11 @@ internal sealed class ActionTools(
     TokenConversation conversation
 )
 {
-    private const string TwoCalls =
-        "Nothing changes yet: the user sees a confirmation card and decides. Call it first "
-        + "without the id to get the candidates (id and title), then again with one of those ids.";
+    // The descriptions say what the action is and what its other arguments are. The two calls
+    // (candidates, then the target) are the AI service's protocol, in internal-http.md: the
+    // planner never sees a target argument, which is the one whose name ends in "Id".
+    private const string Confirmed =
+        "Nothing changes yet: the user sees a confirmation card and decides.";
 
     [McpServerTool(
         Name = PendingActionKinds.SetDocumentExpiry,
@@ -48,18 +52,18 @@ internal sealed class ActionTools(
     [Description(
         "Proposes setting or clearing the expiry date of a document of the establishment of the "
             + "conversation. "
-            + TwoCalls
+            + Confirmed
             + " Use it only when the user asks to set, change or remove a document's expiry date."
     )]
     [RequirePermission(Permissions.Mcp.SetDocumentExpiry)]
     [HasPermission(Permissions.Documents.Upload)]
+    [HasPermission(Permissions.Documents.Read)]
     [RequireScope(McpSetup.ToolsScope)]
     public Task<object> SetDocumentExpiry(
         RequestContext<CallToolRequestParams> context,
         [Description("The new last valid day as YYYY-MM-DD, or null to clear the date. Required.")]
             string? expiresOn = null,
-        [Description("One of the candidate ids. Leave it out to get the candidates.")]
-            string? documentId = null,
+        [Description("The record, by id.")] string? documentId = null,
         CancellationToken cancellationToken = default
     ) => ProposeAsync(PendingActionKinds.SetDocumentExpiry, context, cancellationToken);
 
@@ -74,18 +78,18 @@ internal sealed class ActionTools(
     [Description(
         "Proposes marking an action item of the establishment's latest completed inspection done, "
             + "or reopening it. "
-            + TwoCalls
+            + Confirmed
             + " Use it only when the user asks to mark an action done or to reopen one."
     )]
     [RequirePermission(Permissions.Mcp.SetActionItemStatus)]
     [HasPermission(Permissions.Inspections.Review)]
+    [HasPermission(Permissions.Inspections.Read)]
     [RequireScope(McpSetup.ToolsScope)]
     public Task<object> SetActionItemStatus(
         RequestContext<CallToolRequestParams> context,
         [Description("true to mark the action done, false to reopen it. Required.")]
             bool? done = null,
-        [Description("One of the candidate ids. Leave it out to get the candidates.")]
-            string? actionItemId = null,
+        [Description("The record, by id.")] string? actionItemId = null,
         CancellationToken cancellationToken = default
     ) => ProposeAsync(PendingActionKinds.SetActionItemStatus, context, cancellationToken);
 
@@ -100,11 +104,12 @@ internal sealed class ActionTools(
     [Description(
         "Proposes accepting or rejecting a finding of the establishment's latest completed "
             + "inspection. A rejection needs the reason the user gave. "
-            + TwoCalls
+            + Confirmed
             + " Use it only when the user asks to accept or reject a finding."
     )]
     [RequirePermission(Permissions.Mcp.ReviewFinding)]
     [HasPermission(Permissions.Inspections.Review)]
+    [HasPermission(Permissions.Inspections.Read)]
     [RequireScope(McpSetup.ToolsScope)]
     public Task<object> ReviewFinding(
         RequestContext<CallToolRequestParams> context,
@@ -113,13 +118,12 @@ internal sealed class ActionTools(
             "The user's reason for a rejection, at most 1000 characters. Required to reject."
         )]
             string? note = null,
-        [Description("One of the candidate ids. Leave it out to get the candidates.")]
-            string? findingId = null,
+        [Description("The record, by id.")] string? findingId = null,
         CancellationToken cancellationToken = default
     ) => ProposeAsync(PendingActionKinds.ReviewFinding, context, cancellationToken);
 
     /// <summary>
-    /// The candidates when the call names no target, otherwise the stored proposal. Either way
+    /// The candidates when the call names no target, otherwise the stored proposal's id. Either way
     /// the other arguments are validated first, and a failed result is the tool's error.
     /// </summary>
     private async Task<object> ProposeAsync(
@@ -143,7 +147,9 @@ internal sealed class ActionTools(
                     ),
                     cancellationToken
                 )
-            ).ValueOrError()
+            )
+                .ValueOrError()
+                .ToProposed()
             : (
                 await dispatcher.QueryAsync(
                     new ListActionCandidatesQuery(action, establishment.Id, arguments),
@@ -151,4 +157,16 @@ internal sealed class ActionTools(
                 )
             ).ValueOrError();
     }
+}
+
+/// <summary>
+/// All a write tool answers for a stored proposal: the pending action's id. The card's text
+/// (titles, current values, a rejection's reason) is read by the web app with the user's own
+/// token and never passes through the AI service (ADR 019).
+/// </summary>
+internal sealed record ProposedAction(Guid Id);
+
+internal static class ProposedActionResults
+{
+    public static ProposedAction ToProposed(this PendingActionResponse action) => new(action.Id);
 }

@@ -30,6 +30,8 @@ namespace Normetry.Migrations.Schema
         /// <inheritdoc />
         protected override void Down(MigrationBuilder migrationBuilder)
         {
+            // Fails once a row holds one of the new codes: a schema migration deletes no rows,
+            // so those pending actions have to be dealt with by hand before going back.
             migrationBuilder.DropCheckConstraint(
                 name: "ck_pending_actions_action",
                 schema: "core",

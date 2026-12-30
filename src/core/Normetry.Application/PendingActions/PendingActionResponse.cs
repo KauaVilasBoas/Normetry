@@ -33,11 +33,19 @@ public sealed record PendingActionResponse(
     )
     {
         var kind = ProposedActions.Of(action.Action);
+        // The current values are for a reader who could still do the action: without one of its
+        // permissions the card names no record, whatever its status.
+        var visible = await reads.HoldsAsync(kind.Required, cancellationToken);
         return new(
             action.Id,
             action.Action,
             kind.Title,
-            await kind.Details(reads, action, establishment, cancellationToken),
+            await kind.Details(
+                visible ? reads : reads.Blind(),
+                action,
+                establishment,
+                cancellationToken
+            ),
             action.IsExpiredAt(now) ? Expired : action.Status.ToString(),
             action.ExpiresAt,
             action.DecidedAt,

@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using System.Text.Json;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Mvc.Testing;
+using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
 using Normetry.Domain.Identity;
 using Normetry.IntegrationTests.Auditing;
@@ -54,6 +55,7 @@ public sealed class RecordActionTests
         string Name,
         string Permission,
         string ActionPermission,
+        string ReadPermission,
         string Argument,
         string NotFound,
         string Command,
@@ -81,6 +83,7 @@ public sealed class RecordActionTests
                 name,
                 Permissions.Mcp.SetDocumentExpiry,
                 Permissions.Documents.Upload,
+                Permissions.Documents.Read,
                 "documentId",
                 "document.not_found",
                 "SetDocumentExpiry",
@@ -91,6 +94,7 @@ public sealed class RecordActionTests
                 name,
                 Permissions.Mcp.SetActionItemStatus,
                 Permissions.Inspections.Review,
+                Permissions.Inspections.Read,
                 "actionItemId",
                 "action_item.not_found",
                 "SetActionItemStatus",
@@ -101,6 +105,7 @@ public sealed class RecordActionTests
                 name,
                 Permissions.Mcp.ReviewFinding,
                 Permissions.Inspections.Review,
+                Permissions.Inspections.Read,
                 "findingId",
                 "finding.not_found",
                 "ReviewFinding",
@@ -189,6 +194,15 @@ public sealed class RecordActionTests
 
         var documents = await CallAsync(place.Target, Expiry, Of(Expiry).Rest());
         var actions = await CallAsync(place.Target, Status, Of(Status).Rest());
+        // What the listing never returns, a proposal never accepts.
+        Guid beyond;
+        await using (var session = await SessionAsync(place.Target.Tenant))
+        {
+            beyond = await session.ScalarAsync<Guid>(
+                "SELECT id FROM core.documents WHERE title = 'Doc 101'"
+            );
+        }
+        var refused = await ToolAsync(place.Target, Expiry, Of(Expiry).With(beyond));
 
         var titles = documents
             .GetProperty("candidates")
@@ -198,6 +212,9 @@ public sealed class RecordActionTests
         Assert.Equal(100, titles.Length);
         Assert.Equal(titles.Order(StringComparer.Ordinal), titles);
         Assert.Equal(("Doc 001", "Doc 100"), (titles[0], titles[^1]));
+        Assert.True(refused.IsError);
+        Assert.Contains("document.not_found", Text(refused));
+        Assert.Equal(0L, await PendingAsync(place.Target.Tenant));
         Assert.Contains(
             new string('a', 199) + "😀",
             actions
@@ -220,7 +237,7 @@ public sealed class RecordActionTests
         var conversation = Guid.NewGuid();
         var before = await StateAsync(place.Target.Tenant);
 
-        var proposal = await CallAsync(
+        var proposal = await ProposeAsync(
             place.Target,
             tool.Name,
             tool.With(tool.TargetOf(place)),
@@ -249,11 +266,11 @@ public sealed class RecordActionTests
                     "Set a document's expiry date",
                     "Document=SOP",
                     "Current expiry=None",
-                    "New expiry=2027-03-31",
+                    "New expiry=Mar 31, 2027",
                 ],
                 Status =>
                 [
-                    "Change an action item's status",
+                    "Update an action item",
                     "Action=Recalibrate the cooler.",
                     "Current status=Open",
                     "New status=Done",
@@ -445,13 +462,13 @@ public sealed class RecordActionTests
         var place = await CompleteAsync();
         using var client = User(place.Target);
 
-        var clear = await CallAsync(
+        var clear = await ProposeAsync(
             place.Target,
             Expiry,
             new() { ["expiresOn"] = null, ["documentId"] = place.Document.ToString() }
         );
         // A note with an acceptance is not kept: an acceptance has no reason.
-        var accept = await CallAsync(
+        var accept = await ProposeAsync(
             place.Target,
             Review,
             new()
@@ -461,7 +478,7 @@ public sealed class RecordActionTests
                 ["findingId"] = place.Finding.ToString(),
             }
         );
-        var reopen = await CallAsync(
+        var reopen = await ProposeAsync(
             place.Target,
             Status,
             new() { ["done"] = false, ["actionItemId"] = place.ActionItem.ToString() }
@@ -508,7 +525,7 @@ public sealed class RecordActionTests
         var place = await CompleteAsync();
         var conversation = Guid.NewGuid();
         var note = $"We fixed the sink, says {Marker}.";
-        var proposal = await CallAsync(
+        var proposal = await ProposeAsync(
             place.Target,
             tool.Name,
             tool.With(tool.TargetOf(place), note),
@@ -617,7 +634,7 @@ public sealed class RecordActionTests
         var tool = Of(name);
         var place = await CompleteAsync();
         var conversation = Guid.NewGuid();
-        var proposal = await CallAsync(
+        var proposal = await ProposeAsync(
             place.Target,
             tool.Name,
             tool.With(tool.TargetOf(place)),
@@ -648,7 +665,7 @@ public sealed class RecordActionTests
         Assert.Equal(
             tool.Name switch
             {
-                Expiry => ["Document=No longer available", "New expiry=2027-03-31"],
+                Expiry => ["Document=No longer available", "New expiry=Mar 31, 2027"],
                 Status =>
                 [
                     "Action=Recalibrate the cooler.",
@@ -673,25 +690,41 @@ public sealed class RecordActionTests
         );
     }
 
+    public enum Held
+    {
+        TheTools,
+        TheActions,
+        TheRead,
+    }
+
+    private static string Permission(Tool tool, Held held) =>
+        held switch
+        {
+            Held.TheTools => tool.Permission,
+            Held.TheActions => tool.ActionPermission,
+            _ => tool.ReadPermission,
+        };
+
+    public static TheoryData<string, Held> ToolsAndPermissions() =>
+        new MatrixTheoryData<string, Held>([Expiry, Status, Review], Enum.GetValues<Held>());
+
     [Theory]
-    [InlineData(Expiry, true)]
-    [InlineData(Expiry, false)]
-    [InlineData(Status, true)]
-    [InlineData(Status, false)]
-    [InlineData(Review, true)]
-    [InlineData(Review, false)]
-    public async Task A_permission_removed_before_the_confirmation_stops_it(
-        string name,
-        bool theTools
-    )
+    [MemberData(nameof(ToolsAndPermissions))]
+    public async Task A_permission_removed_before_the_confirmation_stops_it(string name, Held lost)
     {
         var tool = Of(name);
         var place = await CompleteAsync();
         var user = Guid.NewGuid().ToString();
-        string[] held = [Permissions.Chat.Ask, tool.Permission, tool.ActionPermission];
+        string[] held =
+        [
+            Permissions.Chat.Ask,
+            tool.Permission,
+            tool.ActionPermission,
+            tool.ReadPermission,
+        ];
         var profile = await GrantAsync(db, place.Target.Tenant, user, held);
         var conversation = Guid.NewGuid();
-        var proposal = await CallAsync(
+        var proposal = await ProposeAsync(
             place.Target,
             tool.Name,
             tool.With(tool.TargetOf(place)),
@@ -703,7 +736,7 @@ public sealed class RecordActionTests
             db.Api,
             place.Target.Tenant,
             profile,
-            [.. held.Except([theTools ? tool.Permission : tool.ActionPermission])]
+            [.. held.Except([Permission(tool, lost)])]
         );
         var before = await StateAsync(place.Target.Tenant);
         using var client = db.Api.CreateClient(
@@ -711,6 +744,7 @@ public sealed class RecordActionTests
         );
 
         using var refused = await ConfirmAsync(client, id);
+        var card = Assert.Single(await ListAsync(client, conversation));
 
         await AssertProblemAsync(refused, HttpStatusCode.Forbidden, "permission.denied");
         Assert.Equal(before, await StateAsync(place.Target.Tenant));
@@ -720,6 +754,229 @@ public sealed class RecordActionTests
             (tool.Command, "permission.denied", "chat", id),
             (row.Action, row.Outcome, row.Channel, row.PendingActionId)
         );
+        // Whoever can no longer do the action reads no current value of its record either: the
+        // card keeps what was asked (the reason is the user's own words) and names nothing.
+        Assert.Equal(
+            tool.Name switch
+            {
+                Expiry => ["Document=No longer available", "New expiry=Mar 31, 2027"],
+                Status => ["Action=No longer available", "New status=Done"],
+                _ =>
+                [
+                    "Finding=No longer available",
+                    "Decision=Reject",
+                    "Reason=We fixed the sink.",
+                ],
+            },
+            Details(card)
+        );
+        // And reads them again once the permission is back.
+        await SetPermissionsAsync(db.Api, place.Target.Tenant, profile, held);
+        Assert.Equal(
+            Details(proposal),
+            Details(Assert.Single(await ListAsync(client, conversation)))
+        );
+    }
+
+    /// <summary>
+    /// A candidate's title is the record's data. The write permission alone does not show it:
+    /// only a profile saved through the API gets the read with the write.
+    /// </summary>
+    [Theory]
+    [InlineData(Expiry)]
+    [InlineData(Status)]
+    [InlineData(Review)]
+    public async Task Without_the_read_permission_a_tool_lists_and_proposes_nothing(string name)
+    {
+        var tool = Of(name);
+        var place = await CompleteAsync();
+        var user = Guid.NewGuid().ToString();
+        await GrantAsync(
+            db,
+            place.Target.Tenant,
+            user,
+            Permissions.Chat.Ask,
+            tool.Permission,
+            tool.ActionPermission
+        );
+        await using var client = await McpServerTests.ConnectAsync(
+            db.Api,
+            McpServerTests.DelegatedToken(
+                db.Api,
+                place.Target.Tenant,
+                user,
+                establishment: place.Target.Establishment
+            )
+        );
+
+        var listed = await client.ListToolsAsync(cancellationToken: Ct);
+        var candidates = await Assert.ThrowsAnyAsync<McpException>(() =>
+            client.CallToolAsync(tool.Name, tool.Rest(), cancellationToken: Ct).AsTask()
+        );
+        var proposal = await Assert.ThrowsAnyAsync<McpException>(() =>
+            client
+                .CallToolAsync(tool.Name, tool.With(tool.TargetOf(place)), cancellationToken: Ct)
+                .AsTask()
+        );
+
+        Assert.DoesNotContain(listed, item => item.Name == tool.Name);
+        Assert.All([candidates, proposal], refusal =>
+            Assert.DoesNotContain(tool.TargetOf(place).ToString(), refusal.Message)
+        );
+        Assert.Equal(0L, await PendingAsync(place.Target.Tenant));
+    }
+
+    /// <summary>
+    /// The stored arguments are read strictly: a key that is missing or of another type, or a
+    /// decision the core never wrote, is no card and no command. Nothing is guessed.
+    /// </summary>
+    [Theory]
+    [InlineData(Expiry, "'{}'::jsonb")]
+    [InlineData(Expiry, "arguments - 'expiresOn'")]
+    [InlineData(Expiry, "jsonb_set(arguments, '{documentId}', '5')")]
+    [InlineData(Status, "'{}'::jsonb")]
+    [InlineData(Status, "arguments - 'inspectionId'")]
+    [InlineData(Status, "jsonb_set(arguments, '{done}', '\"yes\"')")]
+    [InlineData(Review, "'{}'::jsonb")]
+    [InlineData(Review, "jsonb_set(arguments, '{findingId}', '5')")]
+    [InlineData(Review, "jsonb_set(arguments, '{decision}', '\"edit\"')")]
+    public async Task Arguments_the_core_did_not_write_fail_closed_at_read_and_at_confirm(
+        string name,
+        string tampered
+    )
+    {
+        var tool = Of(name);
+        var place = await CompleteAsync();
+        var conversation = Guid.NewGuid();
+        var proposal = await ProposeAsync(
+            place.Target,
+            tool.Name,
+            tool.With(tool.TargetOf(place)),
+            conversation
+        );
+        await using (var session = await SessionAsync(place.Target.Tenant))
+        {
+            await session.ExecuteAsync($"UPDATE core.pending_actions SET arguments = {tampered}");
+            await session.CommitAsync();
+        }
+        var before = await StateAsync(place.Target.Tenant);
+        using var client = User(place.Target);
+
+        using var read = await client.GetAsync(
+            $"/pending-actions?conversationId={conversation}",
+            Ct
+        );
+        using var confirm = await ConfirmAsync(client, proposal.GetProperty("id").GetGuid());
+
+        Assert.Equal(HttpStatusCode.InternalServerError, read.StatusCode);
+        Assert.Equal(HttpStatusCode.InternalServerError, confirm.StatusCode);
+        Assert.Equal(before, await StateAsync(place.Target.Tenant));
+        Assert.Equal(1L, await PendingAsync(place.Target.Tenant, "Pending"));
+        Assert.DoesNotContain(await AuditRows.OfAsync(db, place.Target.Tenant), row =>
+            row.Action == tool.Command
+        );
+    }
+
+    [Fact]
+    public async Task Only_its_own_user_in_its_own_tenant_confirms_a_record_action_and_only_once()
+    {
+        var place = await CompleteAsync();
+        // One person with the same sub in two organizations, a colleague in the first.
+        var user = Guid.NewGuid().ToString();
+        await GrantAsync(db, place.Target.Tenant, user, [.. Permissions.All]);
+        var elsewhere = await CreateAsync(db, null, user);
+        var proposal = await ProposeAsync(
+            place.Target,
+            Expiry,
+            Of(Expiry).With(place.Document),
+            sub: user
+        );
+        var id = proposal.GetProperty("id").GetGuid();
+        using var colleague = User(place.Target);
+        using var inOtherTenant = db.Api.CreateClient(
+            ApiFactory.CreateToken(elsewhere.ToString(), user)
+        );
+        using var own = db.Api.CreateClient(
+            ApiFactory.CreateToken(place.Target.Tenant.ToString(), user)
+        );
+        var before = await StateAsync(place.Target.Tenant);
+
+        using var byColleague = await ConfirmAsync(colleague, id);
+        using var fromOtherTenant = await ConfirmAsync(inOtherTenant, id);
+        var untouched = await StateAsync(place.Target.Tenant);
+        var both = await Task.WhenAll(ConfirmAsync(own, id), ConfirmAsync(own, id));
+
+        await AssertProblemAsync(byColleague, HttpStatusCode.NotFound, "pending_action.not_found");
+        await AssertProblemAsync(
+            fromOtherTenant,
+            HttpStatusCode.NotFound,
+            "pending_action.not_found"
+        );
+        Assert.Equal(before, untouched);
+        Assert.Empty(await AuditRows.OfAsync(db, elsewhere));
+        var lost = Assert.Single(both, response => response.StatusCode != HttpStatusCode.OK);
+        await AssertProblemAsync(lost, HttpStatusCode.Conflict, "pending_action.already_decided");
+        Assert.Equal(
+            ["succeeded", "pending_action.already_decided"],
+            (await AuditRows.OfAsync(db, place.Target.Tenant))
+                .Where(row => row.Action == "SetDocumentExpiry")
+                .Select(row => row.Outcome)
+        );
+    }
+
+    /// <summary>The gateway mints a token only for an establishment it loaded; the tool checks again.</summary>
+    [Theory]
+    [InlineData(Expiry)]
+    [InlineData(Status)]
+    [InlineData(Review)]
+    public async Task A_token_naming_another_tenants_establishment_gets_no_candidates(string name)
+    {
+        var tool = Of(name);
+        var place = await CompleteAsync();
+        var other = await CompleteAsync();
+
+        var result = await ToolAsync(
+            place.Target with
+            {
+                Establishment = other.Target.Establishment,
+            },
+            tool.Name,
+            tool.Rest()
+        );
+
+        Assert.True(result.IsError);
+        Assert.Contains("establishment.not_found", Text(result));
+        Assert.DoesNotContain("candidates", Text(result));
+        Assert.DoesNotContain(tool.TargetOf(other).ToString(), Text(result));
+    }
+
+    /// <summary>
+    /// Pinned: a proposal names its record, not "the latest inspection". When a newer inspection
+    /// completes before the confirmation, the proposed finding of the earlier one is still the
+    /// one reviewed, within the proposal's ten minutes (ADR 019).
+    /// </summary>
+    [Fact]
+    public async Task A_newer_inspection_before_the_confirmation_does_not_move_the_proposal()
+    {
+        var place = await CompleteAsync();
+        var proposal = await ProposeAsync(place.Target, Review, Of(Review).With(place.Finding));
+        var newer = await CompleteAsync(place);
+        using var client = User(place.Target);
+
+        using var confirm = await ConfirmAsync(client, proposal.GetProperty("id").GetGuid());
+
+        Assert.Equal(HttpStatusCode.OK, confirm.StatusCode);
+        await using var session = await SessionAsync(place.Target.Tenant);
+        Assert.Equal(
+            [$"{place.Finding} Rejected", $"{newer.Finding} Pending"],
+            await session.ColumnAsync<string>(
+                """
+                SELECT concat_ws(' ', id, review_status) FROM core.findings
+                WHERE id = ANY($1) ORDER BY reviewed_at NULLS LAST
+                """,
+                new[] { place.Finding, newer.Finding }
+            )
+        );
     }
 
     /// <summary>The card is written on every read, from the stored ids and the rows as they are.</summary>
@@ -728,7 +985,7 @@ public sealed class RecordActionTests
     {
         var place = await CompleteAsync();
         var conversation = Guid.NewGuid();
-        var proposal = await CallAsync(
+        var proposal = await ProposeAsync(
             place.Target,
             Expiry,
             Of(Expiry).With(place.Document),
@@ -749,14 +1006,14 @@ public sealed class RecordActionTests
         var confirmed = Assert.Single(await ListAsync(client, conversation));
 
         Assert.Equal(
-            ["Document=SOP", "Current expiry=None", "New expiry=2027-03-31"],
+            ["Document=SOP", "Current expiry=None", "New expiry=Mar 31, 2027"],
             Details(proposal)
         );
         Assert.Equal(
             [
                 "Document=Pest control certificate",
-                "Current expiry=2026-01-31",
-                "New expiry=2027-03-31",
+                "Current expiry=Jan 31, 2026",
+                "New expiry=Mar 31, 2027",
             ],
             Details(pending)
         );
@@ -764,8 +1021,8 @@ public sealed class RecordActionTests
         Assert.Equal(
             [
                 "Document=Pest control certificate",
-                "Current expiry=2027-03-31",
-                "New expiry=2027-03-31",
+                "Current expiry=Mar 31, 2027",
+                "New expiry=Mar 31, 2027",
             ],
             Details(confirmed)
         );
@@ -817,7 +1074,7 @@ public sealed class RecordActionTests
                 conversation,
                 api: api
             );
-            var proposal = await CallAsync(
+            var proposal = await ProposeAsync(
                 place.Target,
                 tool.Name,
                 tool.With(tool.TargetOf(place), note),
@@ -955,6 +1212,31 @@ public sealed class RecordActionTests
         var result = await ToolAsync(target, tool, arguments, conversation, sub, api);
         Assert.False(result.IsError == true, Text(result));
         return JsonDocument.Parse(Text(result)).RootElement;
+    }
+
+    /// <summary>
+    /// Proposes as the chat does and returns the card as the web app reads it: the tool answers
+    /// the pending action's id and nothing else, and the card comes from the core with the
+    /// user's own token.
+    /// </summary>
+    private async Task<JsonElement> ProposeAsync(
+        Target target,
+        string tool,
+        Dictionary<string, object?> arguments,
+        Guid? conversation = null,
+        string? sub = null,
+        WebApplicationFactory<Program>? api = null
+    )
+    {
+        conversation ??= Guid.NewGuid();
+        var answer = await CallAsync(target, tool, arguments, conversation, sub, api);
+        Assert.Equal(["id"], answer.EnumerateObject().Select(property => property.Name));
+        using var reader = (api ?? db.Api).CreateClient(
+            ApiFactory.CreateToken(target.Tenant.ToString(), sub ?? target.Owner)
+        );
+        return (await ListAsync(reader, conversation.Value)).Single(card =>
+            card.GetProperty("id").GetGuid() == answer.GetProperty("id").GetGuid()
+        );
     }
 
     private HttpClient User(Target target) => Client(db.Api, target);

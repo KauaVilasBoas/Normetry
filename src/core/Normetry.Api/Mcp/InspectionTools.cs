@@ -14,7 +14,7 @@ namespace Normetry.Api.Mcp;
 /// <summary>
 /// The first tool that writes, and what it writes is a proposal (ADR 018). It never dispatches
 /// the action's command: it stores a pending action for the token's user, establishment and
-/// conversation and returns it. The inspection starts only when that user confirms it with their
+/// conversation and returns its id. The inspection starts only when that user confirms it with their
 /// own sign-in, at <c>POST /pending-actions/{id}/confirm</c>, which no delegated token reaches.
 /// Its data permission is the action's own (<c>inspections.run</c>), checked here and again at
 /// the confirmation.
@@ -42,7 +42,7 @@ internal sealed class InspectionTools(
     [RequirePermission(Permissions.Mcp.StartInspection)]
     [HasPermission(Permissions.Inspections.Run)]
     [RequireScope(McpSetup.ToolsScope)]
-    public async Task<PendingActionResponse> StartInspection(CancellationToken cancellationToken) =>
+    public async Task<ProposedAction> StartInspection(CancellationToken cancellationToken) =>
         (
             await dispatcher.SendAsync(
                 new ProposePendingActionCommand(
@@ -52,5 +52,7 @@ internal sealed class InspectionTools(
                 ),
                 cancellationToken
             )
-        ).ValueOrError();
+        )
+            .ValueOrError()
+            .ToProposed();
 }

@@ -2,6 +2,7 @@ using Normetry.Application.Abstractions;
 using Normetry.Application.Auditing;
 using Normetry.Application.Documents;
 using Normetry.Application.Establishments;
+using Normetry.Application.Identity;
 using Normetry.Application.Inspections;
 using Normetry.BuildingBlocks.Cqrs;
 using Normetry.BuildingBlocks.Results;
@@ -13,6 +14,7 @@ internal sealed class CancelPendingActionHandler(
     IEstablishmentRepository establishments,
     IDocumentRepository documents,
     IInspectionRepository inspections,
+    IProfileRepository profiles,
     ICurrentUser user,
     IChatAuditOrigin origin,
     TimeProvider clock
@@ -42,7 +44,7 @@ internal sealed class CancelPendingActionHandler(
         return await PendingActionResponse.FromAsync(
             action,
             establishment,
-            new(documents, inspections),
+            new(documents, inspections, profiles, user.Sub),
             now,
             cancellationToken
         );

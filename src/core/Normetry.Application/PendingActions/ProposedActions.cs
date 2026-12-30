@@ -1,8 +1,10 @@
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
 using Normetry.Application.Documents;
 using Normetry.Application.Documents.SetDocumentExpiry;
+using Normetry.Application.Identity;
 using Normetry.Application.Inspections;
 using Normetry.Application.Inspections.ReviewFinding;
 using Normetry.Application.Inspections.SetActionItemStatus;
@@ -45,6 +47,7 @@ public static class ProposedActions
         string Code,
         string ToolPermission,
         string Permission,
+        string? ReadPermission,
         string Title,
         Func<PendingAction, object> Command,
         Func<IDispatcher, object, CancellationToken, Task<Result>> Dispatch,
@@ -57,7 +60,25 @@ public static class ProposedActions
         > Details,
         Func<PendingAction, PendingActionResult?> ResultOf,
         Targeting? Target = null
-    );
+    )
+    {
+        /// <summary>
+        /// Everything the caller must hold, at the tool, at the confirmation and to see the
+        /// card's current values: the action's permission, the tool's, and for an action on a
+        /// record the read permission of that record's area (a profile saved through the API
+        /// has it with the write, but nothing else guarantees that).
+        /// </summary>
+        public IReadOnlyList<string> Required =>
+            ReadPermission is null
+                ? [Permission, ToolPermission]
+                : [Permission, ToolPermission, ReadPermission];
+
+        /// <summary>
+        /// A confirmation of it also spends from the rate limit of the button that starts an
+        /// inspection, next to the confirmations' own.
+        /// </summary>
+        public bool SpendsInspectionStart { get; init; }
+    }
 
     /// <summary>
     /// How an action on a record gets its target. <paramref name="Argument"/> is the tool
@@ -77,16 +98,35 @@ public static class ProposedActions
     /// <summary>A record an action can apply to; a finding or an action item also names its inspection.</summary>
     public sealed record ActionTarget(Guid Id, string Title, Guid? InspectionId = null);
 
-    private sealed record ExpiryArguments(Guid DocumentId, DateOnly? ExpiresOn);
+    // Every key the core wrote must be there with its type, or the row is not read at all: a
+    // missing or wrong-typed one throws, for the card and for the confirmation alike.
+    private sealed record ExpiryArguments(
+        [property: JsonRequired] Guid DocumentId,
+        [property: JsonRequired] DateOnly? ExpiresOn
+    );
 
-    private sealed record StatusArguments(Guid ActionItemId, Guid InspectionId, bool Done);
+    private sealed record StatusArguments(
+        [property: JsonRequired] Guid ActionItemId,
+        [property: JsonRequired] Guid InspectionId,
+        [property: JsonRequired] bool Done
+    );
 
     private sealed record ReviewArguments(
-        Guid FindingId,
-        Guid InspectionId,
-        string Decision,
+        [property: JsonRequired] Guid FindingId,
+        [property: JsonRequired] Guid InspectionId,
+        [property: JsonRequired] string Decision,
         string? Note
-    );
+    )
+    {
+        /// <summary>Accept or reject, and nothing else: an unknown decision is never an acceptance.</summary>
+        public bool Rejects =>
+            Decision switch
+            {
+                Reject => true,
+                Accept => false,
+                _ => throw new InvalidOperationException("The stored decision is not known."),
+            };
+    }
 
     private const string Accept = "accept";
     private const string Reject = "reject";
@@ -95,6 +135,9 @@ public static class ProposedActions
         PendingActionKinds.StartInspection,
         Permissions.Mcp.StartInspection,
         Permissions.Inspections.Run,
+        // Its card shows the establishment's name and regulation, which the chat's own route
+        // already shows a chat.ask user, and no inspection data: no read permission on top.
+        null,
         "Start a simulated inspection",
         action => new StartInspectionCommand(action.EstablishmentId),
         Send<StartedInspectionResponse>(),
@@ -107,12 +150,16 @@ public static class ProposedActions
             action.ResultId is { } inspection
                 ? new(AuditTargetKinds.Inspection, inspection, action.EstablishmentId)
                 : null
-    );
+    )
+    {
+        SpendsInspectionStart = true,
+    };
 
     private static readonly Kind SetDocumentExpiry = new(
         PendingActionKinds.SetDocumentExpiry,
         Permissions.Mcp.SetDocumentExpiry,
         Permissions.Documents.Upload,
+        Permissions.Documents.Read,
         "Set a document's expiry date",
         action =>
         {
@@ -133,7 +180,7 @@ public static class ProposedActions
             ).FirstOrDefault(candidate => candidate.Id == arguments.DocumentId);
             PendingActionDetail changed = new(
                 "New expiry",
-                arguments.ExpiresOn is { } date ? Iso(date) : "Cleared"
+                arguments.ExpiresOn is { } date ? Day(date) : "Cleared"
             );
             return document is null
                 ? [new("Document", Gone), changed]
@@ -142,7 +189,7 @@ public static class ProposedActions
                     new("Document", document.Title),
                     new(
                         "Current expiry",
-                        document.ExpiresOn is { } current ? Iso(current) : "None"
+                        document.ExpiresOn is { } current ? Day(current) : "None"
                     ),
                     changed,
                 ];
@@ -190,7 +237,8 @@ public static class ProposedActions
         PendingActionKinds.SetActionItemStatus,
         Permissions.Mcp.SetActionItemStatus,
         Permissions.Inspections.Review,
-        "Change an action item's status",
+        Permissions.Inspections.Read,
+        "Update an action item",
         action =>
         {
             var arguments = Read<StatusArguments>(action);
@@ -259,6 +307,7 @@ public static class ProposedActions
         PendingActionKinds.ReviewFinding,
         Permissions.Mcp.ReviewFinding,
         Permissions.Inspections.Review,
+        Permissions.Inspections.Read,
         "Review a finding",
         action =>
         {
@@ -267,7 +316,7 @@ public static class ProposedActions
                 action.EstablishmentId,
                 arguments.InspectionId,
                 arguments.FindingId,
-                arguments.Decision == Reject ? ReviewDecision.Reject : ReviewDecision.Accept,
+                arguments.Rejects ? ReviewDecision.Reject : ReviewDecision.Accept,
                 arguments.Note
             );
         },
@@ -290,7 +339,7 @@ public static class ProposedActions
                     new("Verdict", Label(finding.Verdict)),
                     new("Severity", Label(finding.Severity)),
                 ];
-            details.Add(new("Decision", arguments.Decision == Reject ? "Reject" : "Accept"));
+            details.Add(new("Decision", arguments.Rejects ? "Reject" : "Accept"));
             if (arguments.Note is { } note)
             {
                 details.Add(new("Reason", note));
@@ -390,7 +439,7 @@ public static class ProposedActions
             || value.ValueKind != JsonValueKind.String
             || !Guid.TryParse(value.GetString(), out var id)
             || (
-                await targeting.Candidates(reads, establishmentId, cancellationToken)
+                await CandidatesAsync(targeting, reads, establishmentId, cancellationToken)
             ).FirstOrDefault(candidate => candidate.Id == id)
                 is not { } target
         )
@@ -405,6 +454,22 @@ public static class ProposedActions
         }
         return stored.ToJsonString();
     }
+
+    /// <summary>
+    /// The candidates a tool lists and the only targets a proposal accepts: the first
+    /// <see cref="MaxCandidates"/> in the action's order.
+    /// </summary>
+    internal static async Task<IReadOnlyList<ActionTarget>> CandidatesAsync(
+        Targeting targeting,
+        ActionReads reads,
+        Guid establishmentId,
+        CancellationToken cancellationToken
+    ) =>
+        [
+            .. (await targeting.Candidates(reads, establishmentId, cancellationToken)).Take(
+                MaxCandidates
+            ),
+        ];
 
     private static Func<IDispatcher, object, CancellationToken, Task<Result>> Send<TValue>() =>
         async (dispatcher, command, cancellationToken) =>
@@ -430,8 +495,9 @@ public static class ProposedActions
     private static ActionItemStatus StatusOf(bool done) =>
         done ? ActionItemStatus.Done : ActionItemStatus.Open;
 
-    private static string Iso(DateOnly date) =>
-        date.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
+    /// <summary>A date as the card shows it, "Mar 31, 2027": the web app prints the core's text as it is.</summary>
+    private static string Day(DateOnly date) =>
+        date.ToString("MMM d, yyyy", CultureInfo.InvariantCulture);
 
     /// <summary>A verdict or severity code as the web app names it: <c>non_compliant</c> is "Non-compliant".</summary>
     private static string Label(string code) =>
@@ -443,25 +509,48 @@ public static class ProposedActions
 /// <summary>
 /// What the registry reads to list an action's candidates and to write its card: the
 /// establishment's documents and inspections, under RLS and with the establishment in every
-/// query. Made per handler call, so the cards of one list share a read and nothing outlives the
-/// call.
+/// query, and the caller's permissions as they are now. Made per handler call, so the cards of
+/// one list share a read and nothing outlives the call.
 /// </summary>
-public sealed class ActionReads(IDocumentRepository documents, IInspectionRepository inspections)
+public sealed class ActionReads(
+    IDocumentRepository documents,
+    IInspectionRepository inspections,
+    IProfileRepository profiles,
+    string userSub
+)
 {
     private readonly Dictionary<Guid, IReadOnlyList<Document>> documentsOf = [];
-    private readonly Dictionary<Guid, Inspection?> inspectionsById = [];
+    private readonly Dictionary<(Guid Establishment, Guid Id), Inspection?> inspectionsOf = [];
+    private IReadOnlyList<string>? permissions;
+    private bool blind;
+
+    /// <summary>
+    /// Reads that find nothing, for a card whose reader no longer holds what the action needs:
+    /// every record then shows as gone, with none of its current values.
+    /// </summary>
+    internal ActionReads Blind() => new(documents, inspections, profiles, userSub) { blind = true };
+
+    /// <summary>The caller holds every one of <paramref name="required"/> at this moment (Lumen's answer).</summary>
+    public async Task<bool> HoldsAsync(
+        IReadOnlyList<string> required,
+        CancellationToken cancellationToken
+    )
+    {
+        permissions ??= await profiles.GetPermissionsAsync(userSub, cancellationToken);
+        return required.All(permissions.Contains);
+    }
 
     /// <summary>The establishment's documents that are not deleted.</summary>
     public async Task<IReadOnlyList<Document>> DocumentsAsync(
         Guid establishmentId,
         CancellationToken cancellationToken
     ) =>
-        documentsOf.TryGetValue(establishmentId, out var found)
-            ? found
-            : documentsOf[establishmentId] = await documents.ListAsync(
-                establishmentId,
-                cancellationToken
-            );
+        blind ? []
+        : documentsOf.TryGetValue(establishmentId, out var found) ? found
+        : documentsOf[establishmentId] = await documents.ListAsync(
+            establishmentId,
+            cancellationToken
+        );
 
     /// <summary>The establishment's inspection with its findings and their actions, or null.</summary>
     public async Task<Inspection?> InspectionAsync(
@@ -469,13 +558,13 @@ public sealed class ActionReads(IDocumentRepository documents, IInspectionReposi
         Guid inspectionId,
         CancellationToken cancellationToken
     ) =>
-        inspectionsById.TryGetValue(inspectionId, out var found)
-            ? found
-            : inspectionsById[inspectionId] = await inspections.GetAsync(
-                establishmentId,
-                inspectionId,
-                cancellationToken
-            );
+        blind ? null
+        : inspectionsOf.TryGetValue((establishmentId, inspectionId), out var found) ? found
+        : inspectionsOf[(establishmentId, inspectionId)] = await inspections.GetAsync(
+            establishmentId,
+            inspectionId,
+            cancellationToken
+        );
 
     /// <summary>
     /// The findings of the establishment's latest completed inspection (the Overview's), in

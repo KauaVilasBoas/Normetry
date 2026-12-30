@@ -1,6 +1,7 @@
 using Normetry.Application.Abstractions;
 using Normetry.Application.Documents;
 using Normetry.Application.Establishments;
+using Normetry.Application.Identity;
 using Normetry.Application.Inspections;
 using Normetry.BuildingBlocks.Cqrs;
 using Normetry.BuildingBlocks.Results;
@@ -12,6 +13,7 @@ internal sealed class GetPendingActionHandler(
     IEstablishmentRepository establishments,
     IDocumentRepository documents,
     IInspectionRepository inspections,
+    IProfileRepository profiles,
     ICurrentUser user,
     TimeProvider clock
 ) : IQueryHandler<GetPendingActionQuery, FoundPendingAction>
@@ -33,7 +35,7 @@ internal sealed class GetPendingActionHandler(
             await PendingActionResponse.FromAsync(
                 action,
                 establishment,
-                new(documents, inspections),
+                new(documents, inspections, profiles, user.Sub),
                 clock.GetUtcNow(),
                 cancellationToken
             ),

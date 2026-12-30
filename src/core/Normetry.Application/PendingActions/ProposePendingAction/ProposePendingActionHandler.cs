@@ -2,6 +2,7 @@ using Normetry.Application.Abstractions;
 using Normetry.Application.Auditing;
 using Normetry.Application.Documents;
 using Normetry.Application.Establishments;
+using Normetry.Application.Identity;
 using Normetry.Application.Inspections;
 using Normetry.BuildingBlocks.Cqrs;
 using Normetry.BuildingBlocks.Results;
@@ -14,6 +15,7 @@ internal sealed class ProposePendingActionHandler(
     IEstablishmentRepository establishments,
     IDocumentRepository documents,
     IInspectionRepository inspections,
+    IProfileRepository profiles,
     ICurrentUser user,
     ITenantContext tenant,
     IChatAuditOrigin origin,
@@ -39,7 +41,7 @@ internal sealed class ProposePendingActionHandler(
         }
         // Validated and, for an action on a record, resolved to one of the establishment's own
         // before anything is stored or counted.
-        ActionReads reads = new(documents, inspections);
+        ActionReads reads = new(documents, inspections, profiles, user.Sub);
         var arguments = await ProposedActions.ArgumentsAsync(
             ProposedActions.Of(request.Action),
             reads,

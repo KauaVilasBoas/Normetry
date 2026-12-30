@@ -1,5 +1,7 @@
+using Normetry.Application.Abstractions;
 using Normetry.Application.Documents;
 using Normetry.Application.Establishments;
+using Normetry.Application.Identity;
 using Normetry.Application.Inspections;
 using Normetry.BuildingBlocks.Cqrs;
 using Normetry.BuildingBlocks.Results;
@@ -10,7 +12,9 @@ namespace Normetry.Application.PendingActions.ListActionCandidates;
 internal sealed class ListActionCandidatesHandler(
     IEstablishmentRepository establishments,
     IDocumentRepository documents,
-    IInspectionRepository inspections
+    IInspectionRepository inspections,
+    IProfileRepository profiles,
+    ICurrentUser user
 ) : IQueryHandler<ListActionCandidatesQuery, ActionCandidates>
 {
     public async Task<Result<ActionCandidates>> HandleAsync(
@@ -35,8 +39,9 @@ internal sealed class ListActionCandidatesHandler(
         {
             return rest.Error;
         }
-        var candidates = await targeting.Candidates(
-            new(documents, inspections),
+        var candidates = await ProposedActions.CandidatesAsync(
+            targeting,
+            new(documents, inspections, profiles, user.Sub),
             request.EstablishmentId,
             cancellationToken
         );
@@ -44,12 +49,10 @@ internal sealed class ListActionCandidatesHandler(
             true,
             targeting.Argument,
             [
-                .. candidates
-                    .Take(ProposedActions.MaxCandidates)
-                    .Select(candidate => new ActionCandidate(
-                        candidate.Id,
-                        Names.Truncate(candidate.Title, ProposedActions.CandidateTitleMaxLength)
-                    )),
+                .. candidates.Select(candidate => new ActionCandidate(
+                    candidate.Id,
+                    Names.Truncate(candidate.Title, ProposedActions.CandidateTitleMaxLength)
+                )),
             ]
         );
     }
