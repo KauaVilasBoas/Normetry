@@ -25,6 +25,7 @@ namespace Normetry.Api.PendingActions;
 public sealed class PendingActionsController(
     IDispatcher dispatcher,
     PendingActionConfirmer confirmer,
+    InspectionStartLimiter starts,
     TimeProvider clock
 ) : ControllerBase
 {
@@ -56,12 +57,27 @@ public sealed class PendingActionsController(
     /// </summary>
     [HttpPost("{id:guid}/confirm")]
     [HasPermission(Permissions.Chat.Ask)]
-    // One bucket for every confirmation, the one of the button that starts an inspection.
-    // ponytail: the lighter actions share its five a minute; give them their own policy when a
-    // user confirms more cards than that.
-    [EnableRateLimiting(RateLimitPolicies.InspectionStart)]
+    [EnableRateLimiting(RateLimitPolicies.Confirm)]
     public async Task<IActionResult> Confirm(Guid id, CancellationToken cancellationToken)
     {
+        // Read first: which action it is decides whether the confirmation also spends one of the
+        // starts the button's limit allows. An id the caller cannot see spends nothing.
+        var found = await dispatcher.QueryAsync(new GetPendingActionQuery(id), cancellationToken);
+        if (!found.IsSuccess)
+        {
+            return found.ToActionResult();
+        }
+        if (
+            ProposedActions.Of(found.Value.Action.Action).SpendsInspectionStart
+            && !starts.TryAcquire(User, out var retryAfter)
+        )
+        {
+            if (retryAfter is { } wait)
+            {
+                Response.SetRetryAfter(wait);
+            }
+            return Result.Failure(RateLimitingSetup.RateLimited).ToActionResult();
+        }
         var result = await confirmer.ConfirmAsync(id, cancellationToken);
         if (result.IsSuccess)
         {

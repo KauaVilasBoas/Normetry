@@ -12,7 +12,17 @@ public static class RateLimitPolicies
     /// <summary>A new document and a new version share one bucket.</summary>
     public const string Uploads = "uploads";
 
+    /// <summary>
+    /// The button that starts an inspection. The confirmation of a chat proposal that starts
+    /// one spends from the same bucket (<see cref="InspectionStartLimiter"/>).
+    /// </summary>
     public const string InspectionStart = "inspection-start";
+
+    /// <summary>
+    /// <c>POST /pending-actions/{id}/confirm</c>: one confirmation for each chat message the
+    /// chat limit lets through, since a message proposes at most one action.
+    /// </summary>
+    public const string Confirm = "confirm";
 
     /// <summary>The YARP establishment route: conversations and their messages.</summary>
     public const string Chat = "chat";
@@ -82,7 +92,7 @@ public sealed class RateLimitingOptions
 
 internal static class RateLimitingSetup
 {
-    private static readonly Error RateLimited = new(
+    public static readonly Error RateLimited = new(
         "rate_limited",
         "Too many requests. Try again later.",
         ErrorType.RateLimited
@@ -103,6 +113,9 @@ internal static class RateLimitingSetup
             limits => limits.Validate()
         );
 
+        builder.Services.AddSingleton(
+            new InspectionStartLimiter(options.InspectionStartsPerMinute)
+        );
         builder.Services.AddRateLimiter(limiter =>
         {
             // The MCP endpoint has its own bucket only: the chat makes several requests there
@@ -118,8 +131,18 @@ internal static class RateLimitingSetup
             limiter.AddPolicy(RateLimitPolicies.Uploads, context =>
                 Partition(context, options.UploadsPerMinute)
             );
+            // The same bucket whether the middleware spends from it (the button) or the
+            // confirmation of a chat proposal does.
             limiter.AddPolicy(RateLimitPolicies.InspectionStart, context =>
-                Partition(context, options.InspectionStartsPerMinute)
+                Key(context.User) is { } key
+                    ? RateLimitPartition.Get(
+                        key,
+                        context.RequestServices.GetRequiredService<InspectionStartLimiter>().Of
+                    )
+                    : RateLimitPartition.GetNoLimiter("")
+            );
+            limiter.AddPolicy(RateLimitPolicies.Confirm, context =>
+                Partition(context, options.ChatPerMinute)
             );
             limiter.AddPolicy(RateLimitPolicies.Chat, context =>
                 Partition(context, options.ChatPerMinute)
@@ -145,14 +168,17 @@ internal static class RateLimitingSetup
     // cannot share or forge.
     private static RateLimitPartition<string> Partition(HttpContext context, int perMinute) =>
         Key(context.User) is { } key
-            ? RateLimitPartition.GetTokenBucketLimiter(key, _ => new TokenBucketRateLimiterOptions
-            {
-                TokenLimit = perMinute,
-                TokensPerPeriod = 1,
-                ReplenishmentPeriod = TimeSpan.FromMinutes(1) / perMinute,
-                QueueLimit = 0,
-            })
+            ? RateLimitPartition.GetTokenBucketLimiter(key, _ => Bucket(perMinute))
             : RateLimitPartition.GetNoLimiter("");
+
+    public static TokenBucketRateLimiterOptions Bucket(int perMinute) =>
+        new()
+        {
+            TokenLimit = perMinute,
+            TokensPerPeriod = 1,
+            ReplenishmentPeriod = TimeSpan.FromMinutes(1) / perMinute,
+            QueueLimit = 0,
+        };
 
     // By the endpoint's own policy, not by path: a path under /mcp that maps to nothing stays
     // under the global limiter.
@@ -161,8 +187,66 @@ internal static class RateLimitingSetup
         == RateLimitPolicies.Mcp;
 
     // The tenant id has a fixed form without ':', so two users never share a key.
-    private static string? Key(ClaimsPrincipal user) =>
+    public static string? Key(ClaimsPrincipal user) =>
         user.Identity?.IsAuthenticated == true && user.TryGetCaller(out var tenantId, out var sub)
             ? $"{tenantId}:{sub}"
             : null;
+}
+
+/// <summary>
+/// The buckets of <see cref="RateLimitPolicies.InspectionStart"/>, one per tenant and user, held
+/// here and not by the middleware, so that two callers spend from the same one: the middleware
+/// for the button's request, and <c>PendingActionsController</c> for the confirmation of a chat
+/// proposal that starts an inspection, which is known only after the proposal was read.
+/// </summary>
+public sealed class InspectionStartLimiter(int perMinute) : IDisposable
+{
+    private readonly PartitionedRateLimiter<string> buckets = PartitionedRateLimiter.Create<
+        string,
+        string
+    >(key =>
+        RateLimitPartition.GetTokenBucketLimiter(key, _ => RateLimitingSetup.Bucket(perMinute))
+    );
+
+    /// <summary>
+    /// Takes one start from the user's bucket. False when it is empty, with the wait the
+    /// middleware would answer. A caller without a tenant and subject is not limited here either.
+    /// </summary>
+    public bool TryAcquire(ClaimsPrincipal user, out TimeSpan? retryAfter)
+    {
+        retryAfter = null;
+        if (RateLimitingSetup.Key(user) is not { } key)
+        {
+            return true;
+        }
+        using var lease = buckets.AttemptAcquire(key);
+        if (!lease.IsAcquired && lease.TryGetMetadata(MetadataName.RetryAfter, out var wait))
+        {
+            retryAfter = wait;
+        }
+        return lease.IsAcquired;
+    }
+
+    /// <summary>The user's bucket as the middleware's limiter of that partition.</summary>
+    public RateLimiter Of(string key) => new View(buckets, key);
+
+    public void Dispose() => buckets.Dispose();
+
+    // ponytail: the middleware keeps one view per user for the life of the process (it never
+    // reports idle, since the bucket is not its own to drop). A few bytes each; give it an idle
+    // time if the number of users makes that matter.
+    private sealed class View(PartitionedRateLimiter<string> buckets, string key) : RateLimiter
+    {
+        public override TimeSpan? IdleDuration => null;
+
+        public override RateLimiterStatistics? GetStatistics() => buckets.GetStatistics(key);
+
+        protected override RateLimitLease AttemptAcquireCore(int permitCount) =>
+            buckets.AttemptAcquire(key, permitCount);
+
+        protected override ValueTask<RateLimitLease> AcquireAsyncCore(
+            int permitCount,
+            CancellationToken cancellationToken
+        ) => buckets.AcquireAsync(key, permitCount, cancellationToken);
+    }
 }
