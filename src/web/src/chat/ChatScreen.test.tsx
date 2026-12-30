@@ -1491,7 +1491,7 @@ describe("the organization's records", () => {
     });
     const couldNotTell =
       "Normetry couldn't tell which one your message refers to. Nothing was done.";
-    const reply = "Reply with its name as it appears below.";
+    const reply = "Ask again and name it as it appears below.";
     const slot = (title: string) =>
       within(messages()).getByText(title).closest<HTMLElement>(".flex-col")!;
 
@@ -1641,7 +1641,7 @@ describe("the organization's records", () => {
       expect(within(group).getAllByRole("listitem")).toHaveLength(100);
       expect(within(group).getByText("100 documents")).toBeVisible();
       const more = within(group).getByText(
-        "Showing the first 100. If yours isn't here, reply with its exact name.",
+        "Showing the first 100. If yours isn't here, ask again with its exact name.",
       );
       const scroller = within(group).getByRole("list").parentElement!;
       await waitFor(() => expect(scroller).toHaveAttribute("tabindex", "0"));

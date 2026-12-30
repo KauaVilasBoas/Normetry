@@ -169,7 +169,7 @@ export function targetView({ tool, candidates }: TargetPart) {
   const titles = candidates.slice(0, MAX_ROWS);
   return {
     title: named.question,
-    lines: [say.couldNotTell, say.reply],
+    lines: [say.couldNotTell, say.askAgain],
     block: {
       heading: named.heading,
       count: counted(titles.length, named.countOne, named.countOther),

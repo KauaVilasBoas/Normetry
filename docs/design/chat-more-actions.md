@@ -81,7 +81,7 @@ The notice carries the question because a `RecordBlock` header is too quiet for 
 | `set_action_item_status` | Which action do you mean? | There are no actions to update. | Actions come from this establishment's latest completed inspection. Nothing was done. |
 | any other | Which one do you mean? | There is nothing this applies to. | Nothing was done. |
 
-- With candidates the notice has two lines, the same for every tool: "Normetry couldn't tell which one your message refers to. Nothing was done." and "Reply with its name as it appears below."
+- With candidates the notice has two lines, the same for every tool: "Normetry couldn't tell which one your message refers to. Nothing was done." and "Ask again and name it as it appears below." A reply holding only the name produces no card: the assistant proposes an action only when the message itself asks for it (for example "Set the expiry of Pest control certificate 2026 to 31 March 2027").
 - The part does not say whether several fit or none clearly did, so one copy covers both. It is also right when a single title is listed.
 - The part's `title` is not shown.
 
@@ -96,7 +96,7 @@ The notice carries the question because a `RecordBlock` header is too quiet for 
 | Footer | the existing "Read {when}. These records may have changed since.", stamped as a `data` part is |
 
 - Order is as sent. A candidate without a non-blank string `title` is dropped.
-- **Cap:** at most 100 titles (`MAX_ROWS`, also the core's cap), in the existing 320px scroller with its tab stop when it overflows. The part carries no total, so when 100 titles show, a 12px `--text-secondary` line under them reads: "Showing the first 100. If yours isn't here, reply with its exact name."
+- **Cap:** at most 100 titles (`MAX_ROWS`, also the core's cap), in the existing 320px scroller with its tab stop when it overflows. The part carries no total, so when 100 titles show, a 12px `--text-secondary` line under them reads: "Showing the first 100. If yours isn't here, ask again with its exact name."
 - A part whose `candidates` is not an array, or whose non-empty list has no usable title, shows the action's `unavailable_data` notice instead. It must not read as "no documents".
 
 **Icons.**

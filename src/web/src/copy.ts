@@ -474,8 +474,9 @@ export const copy = {
      */
     needsTarget: {
       couldNotTell: "Normetry couldn't tell which one your message refers to. Nothing was done.",
-      reply: "Reply with its name as it appears below.",
-      capped: "Showing the first {shown}. If yours isn't here, reply with its exact name.",
+      /** Not "reply with its name": only a message that asks for the action gets a card. */
+      askAgain: "Ask again and name it as it appears below.",
+      capped: "Showing the first {shown}. If yours isn't here, ask again with its exact name.",
       tools: {
         set_document_expiry: {
           question: "Which document do you mean?",
