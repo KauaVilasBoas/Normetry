@@ -78,8 +78,11 @@ export interface PendingAction {
   status: string;
   expiresAt: string;
   decidedAt: string | null;
-  /** What a confirmed action created (`resultKinds`). */
-  result: { kind: string; id: string; establishmentId: string } | null;
+  /**
+   * What a confirmed action created or changed (`resultKinds`); `inspectionId` comes with a
+   * finding and an action item.
+   */
+  result: { kind: string; id: string; establishmentId: string; inspectionId?: string } | null;
 }
 
 export type ConversationMessage =

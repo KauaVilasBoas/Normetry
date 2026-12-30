@@ -16,10 +16,11 @@ import {
   problemCodes,
   resultKinds,
 } from "../api/contract";
-import { can, queryFailed, useMe } from "../api/queries";
+import { can, queryFailed, useMe, type Me } from "../api/queries";
 import { useSend, type Sent } from "../api/send";
 import { useSession } from "../auth/session";
 import { copy, dateTime, format, untilReset } from "../copy";
+import { paths } from "../routes";
 import { own } from "./records";
 
 /** A confirmation card's place in an answer: a reference to the core's pending action. */
@@ -32,9 +33,13 @@ export type ProposalReference = Extract<AnswerPart, { type: typeof partTypes.pro
 export type ProposalState =
   "loading" | "pending" | "confirmed" | "cancelled" | "expired" | "gone" | "unknown";
 
-/** Why a confirm or cancel did not go through, on a card that is still pending. */
+/**
+ * Why a confirm or cancel did not go through, on a card that is still pending. After `denied` and
+ * `impossible` (the record is gone, or the stored change no longer validates) Confirm could only
+ * fail again, so it goes and Cancel stays.
+ */
 export interface ProposalNote {
-  kind: "refused" | "denied" | "unreachable";
+  kind: "refused" | "denied" | "impossible" | "unreachable";
   title: string;
   lines: string[];
 }
@@ -68,7 +73,12 @@ export function toPendingAction(value: unknown): PendingAction | null {
       isString(result.kind) &&
       isString(result.id) &&
       isString(result.establishmentId)
-        ? { kind: result.kind, id: result.id, establishmentId: result.establishmentId }
+        ? {
+            kind: result.kind,
+            id: result.id,
+            establishmentId: result.establishmentId,
+            ...(isString(result.inspectionId) && { inspectionId: result.inspectionId }),
+          }
         : null,
   };
 }
@@ -113,8 +123,7 @@ export function statusText(
       return { title: say.checking };
     case "confirmed":
       return {
-        title:
-          action?.result?.kind === resultKinds.inspection ? say.confirmedInspection : say.confirmed,
+        title: own(say.confirmedResults, action?.result?.kind ?? "") ?? say.confirmed,
         line: timed(say.confirmedAt, action?.decidedAt),
       };
     case "cancelled":
@@ -133,6 +142,48 @@ export function statusText(
 }
 
 /**
+ * The note of a confirm that can no longer succeed (`chat-more-actions.md` §3), by the refusal's
+ * code: the record is gone, or the stored change no longer passes validation.
+ */
+function impossibleNote(code: string | undefined): ProposalNote | undefined {
+  const say = copy.chat.proposal;
+  const note = (title: string, line: string): ProposalNote => ({
+    kind: "impossible",
+    title,
+    lines: [line],
+  });
+  if (code === problemCodes.documentNotFound)
+    return note(say.documentGoneTitle, say.documentGoneBody);
+  if (code === problemCodes.findingNotFound) return note(say.findingGoneTitle, say.recordGoneBody);
+  if (code === problemCodes.actionItemNotFound)
+    return note(say.actionItemGoneTitle, say.recordGoneBody);
+  if (code === problemCodes.validation) return note(say.invalidTitle, say.invalidBody);
+  return undefined;
+}
+
+/**
+ * Where a confirmed card's link goes, when the user may open it: the document, or the inspection
+ * (a finding's and an action item's own, which the core sends as `inspectionId`). By the result's
+ * kind only, never by a detail's text.
+ */
+function resultLink(result: PendingAction["result"] | undefined, me: Me | undefined) {
+  if (!result) return undefined;
+  if (result.kind === resultKinds.document)
+    return can(me, permissions.documents.read)
+      ? { document: true, to: paths.document(result.id) }
+      : undefined;
+  const inspectionId =
+    result.kind === resultKinds.inspection
+      ? result.id
+      : result.kind === resultKinds.finding || result.kind === resultKinds.actionItem
+        ? result.inspectionId
+        : undefined;
+  return inspectionId !== undefined && can(me, permissions.inspections.read)
+    ? { document: false, to: paths.inspection(inspectionId) }
+    : undefined;
+}
+
+/**
  * The note a refused confirm or cancel leaves on the card (spec §4). A refusal by the action's
  * own rule closes with "confirm again until"; a quota's or rate limit's wait is worked out once,
  * here, from `Retry-After`.
@@ -146,6 +197,8 @@ export function refusalNote(
   if (status === 403) return { kind: "denied", title: say.deniedTitle, lines: [say.deniedBody] };
   if (status === 0 || status >= 500)
     return { kind: "unreachable", title: say.unreachableTitle, lines: [say.unreachableBody] };
+  const impossible = impossibleNote(code);
+  if (impossible) return impossible;
   // ponytail: a 429 without Retry-After reads as a minute; the core always sends one.
   const wait = { when: untilReset(now + (retryAfter ?? 60) * 1000, now) };
   const rule = copy.inspections;
@@ -161,6 +214,8 @@ export function refusalNote(
     [title, line] = [say.noDocumentsTitle, rule.noDocumentsBody];
   else if (code === problemCodes.rateLimited)
     [title, line] = [rule.rateLimitedTitle, format(rule.rateLimitedBody, wait)];
+  else if (code === problemCodes.inspectionNotCompleted)
+    [title, line] = [say.notCompletedTitle, say.notCompletedBody];
   const again = timed(say.confirmAgain, expiresAt);
   return { kind: "refused", title, lines: [line, again].filter((item) => item !== undefined) };
 }
@@ -183,7 +238,7 @@ export function useProposal({
 }: {
   part: ProposalReference;
   conversationId: string | undefined;
-  /** The selected establishment: a confirmed card links only to its own inspection. */
+  /** The selected establishment: a confirmed card links only to its own records. */
   establishmentId: string;
   live: boolean;
   announce: (text: string) => void;
@@ -197,8 +252,9 @@ export function useProposal({
   const [working, setWorking] = useState<"confirm" | "cancel">();
   const inFlight = useRef(false);
   const [note, setNote] = useState<ProposalNote>();
-  // A 403 on confirm: Confirm stays away until the card is mounted again. A 404: the card is gone.
-  const [denied, setDenied] = useState(false);
+  // A 403 on confirm, or one that cannot succeed: Confirm stays away until the card is mounted
+  // again. A 404 that names no record: the card is gone.
+  const [closed, setClosed] = useState(false);
   const [gone, setGone] = useState(false);
   const [now, setNow] = useState(Date.now);
   // The core's answer to this card's own Confirm or Cancel. A decision is final there, so a read
@@ -268,7 +324,8 @@ export function useProposal({
   };
 
   const refused = async (result: Sent & { ok: false }) => {
-    if (result.status === 404) {
+    // A 404 for the action's record has its own note; any other means the card itself is gone.
+    if (result.status === 404 && !impossibleNote(result.code)) {
       setGone(true);
       return;
     }
@@ -287,7 +344,7 @@ export function useProposal({
       if (current !== undefined && (!current || stateOf(current, Date.now()) !== "pending")) return;
     }
     const next = refusalNote(result, action?.expiresAt ?? "", Date.now());
-    if (next.kind === "denied") setDenied(true);
+    if (next.kind === "denied" || next.kind === "impossible") setClosed(true);
     setNote(next);
     [next.title, ...next.lines].forEach((line) => announce(line));
   };
@@ -309,12 +366,11 @@ export function useProposal({
     setWorking(undefined);
   };
 
-  const confirmShown = state === "pending" && !denied;
+  const confirmShown = state === "pending" && !closed;
   const result = state === "confirmed" ? action?.result : undefined;
-  const inspection =
-    result?.kind === resultKinds.inspection && can(me, permissions.inspections.read)
-      ? result
-      : undefined;
+  const link = resultLink(result, me);
+  const here = result?.establishmentId === establishmentId;
+  const say = copy.chat.proposal;
 
   return {
     state,
@@ -326,9 +382,15 @@ export function useProposal({
     confirmShown,
     // The sentence and the expiry are about confirming: they go with Confirm.
     expires: confirmShown ? timed(copy.chat.proposal.expires, action?.expiresAt) : undefined,
-    /** The confirmed inspection to link to, when it is the selected establishment's. */
-    inspectionId: inspection?.establishmentId === establishmentId ? inspection.id : undefined,
-    elsewhere: inspection !== undefined && inspection.establishmentId !== establishmentId,
+    /** What a confirmed card links to, when it is the selected establishment's. */
+    link: here ? link : undefined,
+    /** The line that replaces the link for another establishment's. */
+    elsewhere:
+      link && !here
+        ? link.document
+          ? say.otherEstablishmentDocument
+          : say.otherEstablishment
+        : undefined,
     confirm: () => void decide("confirm"),
     cancel: () => void decide("cancel"),
     retrying: failed && query.isFetching,

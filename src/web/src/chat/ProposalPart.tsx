@@ -3,6 +3,7 @@ import {
   CircleCheck,
   CircleX,
   ClipboardCheck,
+  FileText,
   Lock,
   TimerOff,
   UserCheck,
@@ -11,7 +12,7 @@ import {
 import { useId, type ReactNode } from "react";
 import { Link } from "react-router";
 import { copy } from "../copy";
-import { arrivalState, paths } from "../routes";
+import { arrivalState } from "../routes";
 import { useRefocusWhenGone } from "../ui/focus";
 import { Button, Notice, RecordBlock, RetryButton, Spinner, textAction } from "../ui/primitives";
 import {
@@ -35,6 +36,7 @@ const statusIcons: Record<Exclude<ProposalState, "pending">, ReactNode> = {
 };
 const noteIcons: Record<ProposalNote["kind"], ReactNode> = {
   refused: <CircleAlert aria-hidden="true" className={glyph} />,
+  impossible: <CircleAlert aria-hidden="true" className={glyph} />,
   denied: <Lock aria-hidden="true" className={glyph} />,
   unreachable: <WifiOff aria-hidden="true" className={glyph} />,
 };
@@ -72,7 +74,7 @@ export function ProposalPart({
   const noteId = `${titleId}-note`;
   const sentenceId = `${titleId}-sentence`;
   const card = useProposal({ part, conversationId, establishmentId, live, announce });
-  // Confirm went away (a 403 leaves the note), the buttons did, or Try again did.
+  // Confirm went away (a 403 or a confirm that cannot succeed leaves the note), the buttons did, or Try again did.
   useRefocusWhenGone(card.confirmShown, statusId, noteId);
   useRefocusWhenGone(card.state === "pending", statusId);
   useRefocusWhenGone(card.state === "unknown", statusId, sentenceId, noteId);
@@ -96,7 +98,10 @@ export function ProposalPart({
           {card.details.map(({ label, value }, index) => (
             <div key={index} className="py-1 sm:grid sm:grid-cols-3 sm:items-baseline sm:gap-3">
               <dt className="text-small text-text-secondary">{label}</dt>
-              <dd className="text-body wrap-break-word tabular-nums sm:col-span-2">{value}</dd>
+              {/* pre-wrap: a reason shows the line breaks it will be saved with. */}
+              <dd className="text-body wrap-break-word whitespace-pre-wrap tabular-nums sm:col-span-2">
+                {value}
+              </dd>
             </div>
           ))}
         </dl>
@@ -173,15 +178,15 @@ function StatusRow({
         retrying={card.retrying}
         onRetry={card.retry}
       />
-    ) : card.inspectionId !== undefined ? (
+    ) : card.link ? (
       <div className={noticeAction}>
-        <Link
-          to={paths.inspection(card.inspectionId)}
-          state={arrivalState}
-          className={`${textAction} gap-1.5`}
-        >
-          <ClipboardCheck aria-hidden="true" className={glyph} />
-          {say.viewInspection}
+        <Link to={card.link.to} state={arrivalState} className={`${textAction} gap-1.5`}>
+          {card.link.document ? (
+            <FileText aria-hidden="true" className={glyph} />
+          ) : (
+            <ClipboardCheck aria-hidden="true" className={glyph} />
+          )}
+          {card.link.document ? say.openDocument : say.viewInspection}
         </Link>
       </div>
     ) : undefined;
@@ -194,10 +199,10 @@ function StatusRow({
       title={title}
       action={action}
     >
-      {(line !== undefined || card.elsewhere) && (
+      {(line !== undefined || card.elsewhere !== undefined) && (
         <>
           {line !== undefined && <p>{line}</p>}
-          {card.elsewhere && <p>{say.otherEstablishment}</p>}
+          {card.elsewhere !== undefined && <p>{card.elsewhere}</p>}
         </>
       )}
     </Notice>

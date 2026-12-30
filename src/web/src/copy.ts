@@ -395,17 +395,29 @@ export const copy = {
       /** Confirm and its working label by the core's action code; any other uses the two above. */
       verbs: {
         start_inspection: { confirm: "Start inspection", working: "Starting…" },
+        set_document_expiry: { confirm: "Save expiry date", working: "Saving…" },
+        review_finding: { confirm: "Save review", working: "Saving…" },
+        set_action_item_status: { confirm: "Update action", working: "Updating…" },
       } as Record<string, { confirm: string; working: string }>,
       cancel: "Cancel",
       cancelling: "Cancelling…",
       expires: "You can confirm until {when}.",
       checking: "Checking the current status…",
       confirmed: "Confirmed.",
-      confirmedInspection: "Confirmed. The inspection was requested.",
+      /** The confirmed title by the core's `result.kind`; any other reads `confirmed`. */
+      confirmedResults: {
+        inspection: "Confirmed. The inspection was requested.",
+        document: "Confirmed. The expiry date was saved.",
+        finding: "Confirmed. The review was saved.",
+        action_item: "Confirmed. The action was updated.",
+      } as Record<string, string>,
       confirmedAt: "You confirmed this on {when}.",
       viewInspection: "View inspection",
+      openDocument: "Open document",
       otherEstablishment:
         "It belongs to another establishment. Switch to it to open the inspection.",
+      otherEstablishmentDocument:
+        "It belongs to another establishment. Switch to it to open the document.",
       cancelled: "Cancelled. Nothing was done.",
       cancelledAt: "You cancelled this on {when}.",
       expired: "Expired. Nothing was done.",
@@ -419,6 +431,18 @@ export const copy = {
       confirmAgain: "Nothing was done. You can confirm again until {when}.",
       noDocumentsTitle: "This establishment has no indexed documents yet.",
       refusedTitle: "Normetry refused this action.",
+      notCompletedTitle: "This inspection can't be reviewed right now.",
+      notCompletedBody:
+        "Findings and actions can be changed only once the inspection has completed.",
+      /** A confirm that can no longer succeed: Confirm goes, Cancel stays. */
+      documentGoneTitle: "This document isn't available anymore.",
+      documentGoneBody:
+        "It may have been deleted. Nothing was done. Cancel this and ask again if you still need it.",
+      findingGoneTitle: "This finding isn't available anymore.",
+      actionItemGoneTitle: "This action isn't available anymore.",
+      recordGoneBody: "Nothing was done. Cancel this and ask again if you still need it.",
+      invalidTitle: "This change can't be saved as proposed.",
+      invalidBody: "Nothing was done. Cancel this and ask again.",
       deniedTitle: "Your profile no longer allows this action.",
       deniedBody: "Nothing was done. An administrator can change that in Settings › Profiles.",
       unreachableTitle: "Couldn't reach Normetry.",

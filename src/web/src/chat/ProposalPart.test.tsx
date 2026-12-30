@@ -804,3 +804,274 @@ describe("an action that could not be prepared", () => {
     expect(screen.queryByRole("group", { name: /^Proposed action/ })).toBeNull();
   });
 });
+
+describe("actions on a document, a finding and an action item", () => {
+  const variants = [
+    {
+      action: "set_document_expiry",
+      title: "Set a document's expiry date",
+      details: [
+        { label: "Document", value: "Pest control certificate" },
+        { label: "Current expiry", value: "None" },
+        { label: "New expiry", value: "Mar 31, 2027" },
+      ],
+      confirm: "Save expiry date",
+      working: "Saving…",
+      result: { kind: "document", id: "d-1", establishmentId: "e-lisboa" },
+      done: "Confirmed. The expiry date was saved.",
+      link: "Open document",
+      href: "/documents/d-1",
+      icon: "svg.lucide-file-text",
+      needs: "documents.read",
+      elsewhere: "It belongs to another establishment. Switch to it to open the document.",
+    },
+    {
+      action: "review_finding",
+      title: "Review a finding",
+      details: [
+        { label: "Finding", value: "Hand washing sink is blocked" },
+        { label: "Verdict", value: "Non-compliant" },
+        { label: "Severity", value: "Major" },
+        { label: "Decision", value: "Accept" },
+      ],
+      confirm: "Save review",
+      working: "Saving…",
+      result: { kind: "finding", id: "f-1", establishmentId: "e-lisboa", inspectionId: "i-7" },
+      done: "Confirmed. The review was saved.",
+      link: "View inspection",
+      href: "/inspections/i-7",
+      icon: "svg.lucide-clipboard-check",
+      needs: "inspections.read",
+      elsewhere: "It belongs to another establishment. Switch to it to open the inspection.",
+    },
+    {
+      action: "set_action_item_status",
+      title: "Update an action",
+      details: [
+        { label: "Action", value: "Calibrate the probe thermometer" },
+        { label: "Current status", value: "Open" },
+        { label: "New status", value: "Done" },
+      ],
+      confirm: "Update action",
+      working: "Updating…",
+      result: { kind: "action_item", id: "ai-1", establishmentId: "e-lisboa", inspectionId: "i-7" },
+      done: "Confirmed. The action was updated.",
+      link: "View inspection",
+      href: "/inspections/i-7",
+      icon: "svg.lucide-clipboard-check",
+      needs: "inspections.read",
+      elsewhere: "It belongs to another establishment. Switch to it to open the inspection.",
+    },
+  ];
+  const pending = ({ action, title, details }: (typeof variants)[number]) =>
+    card({ action, title, details });
+  const decided = (variant: (typeof variants)[number], result: object = variant.result) =>
+    confirmed({ ...pending(variant), status: "Confirmed", result });
+  const [expiry, review] = variants;
+
+  it.each(variants)(
+    "names Confirm for $action, and links the confirmed card to its record",
+    async (variant) => {
+      let answer!: (response: Response) => void;
+      openStored({
+        [cards]: { body: [pending(variant)] },
+        [confirmRoute]: () => new Promise<Response>((resolve) => (answer = resolve)),
+      });
+
+      const shown = await group(variant.title);
+      const [cancel, confirm] = within(shown).getAllByRole("button");
+      expect(cancel).toHaveAccessibleName("Cancel");
+      expect(confirm).toHaveAccessibleName(variant.confirm);
+      expect(
+        within(shown)
+          .getAllByRole("term")
+          .map((term) => term.textContent),
+      ).toEqual(variant.details.map(({ label }) => label));
+      await expectNoAxeViolations();
+
+      confirm.focus();
+      await userEvent.keyboard("{Enter}");
+      expect(button(variant.working)).toBe(confirm);
+      answer(new Response(JSON.stringify(decided(variant))));
+
+      await waitFor(() => expect(notice(variant.done)).toHaveFocus());
+      expect(within(shown).getByText(variant.details[0].value)).toBeVisible();
+      expect(within(shown).queryByRole("button")).toBeNull();
+      expect(announced()).toEqual([variant.done]);
+      const link = within(shown).getByRole("link", { name: variant.link });
+      expect(link).toHaveAttribute("href", variant.href);
+      expect(link.querySelector(variant.icon)).toHaveAttribute("aria-hidden", "true");
+      await expectNoAxeViolations();
+    },
+  );
+
+  it.each(variants)(
+    "links $action's result only with its read permission and in its establishment",
+    async (variant) => {
+      const elsewhere = { ...variant.result, establishmentId: "e-sao-paulo" };
+      openStored({
+        "/me": {
+          body: { ...me, permissions: me.permissions.filter((name) => name !== variant.needs) },
+        },
+        [cards]: { body: [decided(variant, elsewhere)] },
+      });
+
+      expect(await screen.findByText(variant.done)).toBeVisible();
+      expect(screen.queryByRole("link", { name: variant.link })).toBeNull();
+      expect(screen.queryByText(/another establishment/)).toBeNull();
+    },
+  );
+
+  it.each(variants)("says $action's result belongs to another establishment", async (variant) => {
+    openStored({
+      [cards]: { body: [decided(variant, { ...variant.result, establishmentId: "e-sao-paulo" })] },
+    });
+
+    expect(await screen.findByText(variant.elsewhere)).toBeVisible();
+    expect(screen.queryByRole("link", { name: variant.link })).toBeNull();
+  });
+
+  it.each(["finding", "action_item"])(
+    "shows no link and no line for a %s result without its inspection",
+    async (kind) => {
+      openStored({
+        [cards]: {
+          body: [
+            decided(review, { kind, id: "x-1", establishmentId: "e-sao-paulo", inspectionId: 7 }),
+          ],
+        },
+      });
+
+      expect(await screen.findByText(/^Confirmed\. The .+ was (saved|updated)\.$/)).toBeVisible();
+      const shown = await group(review.title);
+      expect(within(shown).queryByRole("link")).toBeNull();
+      expect(within(shown).queryByText(/another establishment/)).toBeNull();
+    },
+  );
+
+  it("keeps Confirm after inspection_not_completed, with the reason and confirm again", async () => {
+    openStored({
+      [cards]: { body: [pending(review)] },
+      [confirmRoute]: problem(409, "inspection_not_completed"),
+    });
+    const shown = await group(review.title);
+    const confirm = button("Save review");
+
+    confirm.focus();
+    await userEvent.keyboard("{Enter}");
+
+    const head = "This inspection can't be reviewed right now.";
+    const line = "Findings and actions can be changed only once the inspection has completed.";
+    expect(await within(shown).findByText(head)).toBeVisible();
+    expect(within(shown).getByText(line)).toBeVisible();
+    expect(within(shown).getByText(again)).toBeVisible();
+    expect(confirm).toHaveFocus();
+    expect(confirm).toHaveAccessibleDescription([head, line, again, sentence].join(" "));
+    expect(within(shown).getByText(footer)).toBeVisible();
+    expect(announced()).toEqual([head, line, again]);
+    await expectNoAxeViolations();
+  });
+
+  const askAgain = "Nothing was done. Cancel this and ask again if you still need it.";
+  it.each([
+    [
+      problem(404, "document.not_found"),
+      expiry,
+      "This document isn't available anymore.",
+      `It may have been deleted. ${askAgain}`,
+    ],
+    [problem(404, "finding.not_found"), review, "This finding isn't available anymore.", askAgain],
+    [
+      problem(404, "action_item.not_found"),
+      variants[2],
+      "This action isn't available anymore.",
+      askAgain,
+    ],
+    [
+      { status: 400, body: { code: "validation", errors: { note: ["Planted field error"] } } },
+      review,
+      "This change can't be saved as proposed.",
+      "Nothing was done. Cancel this and ask again.",
+    ],
+  ])(
+    "removes Confirm after %o, which could only fail again, and keeps Cancel",
+    async (refusal, variant, head, line) => {
+      const fetch = openStored({
+        [cards]: { body: [pending(variant)] },
+        [confirmRoute]: refusal,
+        [cancelRoute]: { body: card({ ...pending(variant), ...cancelled, id: "a-1" }) },
+      });
+      const shown = await group(variant.title);
+
+      button(variant.confirm).focus();
+      await userEvent.keyboard("{Enter}");
+
+      await waitFor(() => expect(notice(head)).toHaveFocus());
+      expect(notice(head)?.querySelector("svg.lucide-circle-alert")).not.toBeNull();
+      expect(within(shown).getByText(line)).toBeVisible();
+      expect(within(shown).queryByText(/You can confirm again/)).toBeNull();
+      expect(within(shown).queryByText("Planted field error")).toBeNull();
+      expect(within(shown).queryByRole("button", { name: variant.confirm })).toBeNull();
+      expect(within(shown).queryByText(sentence)).toBeNull();
+      expect(within(shown).queryByText(footer)).toBeNull();
+      expect(shown).not.toHaveAccessibleDescription();
+      expect(within(shown).getByText(variant.details[0].value)).toBeVisible();
+      expect(screen.queryByText("This action is no longer available.")).toBeNull();
+      expect(announced()).toEqual([head, line]);
+      expect(calls(fetch, "/pending-actions/a-1/confirm")).toHaveLength(1);
+      await expectNoAxeViolations();
+
+      await userEvent.tab();
+      expect(button("Cancel")).toHaveFocus();
+      await userEvent.keyboard("{Enter}");
+
+      await waitFor(() => expect(notice("Cancelled. Nothing was done.")).toHaveFocus());
+    },
+  );
+
+  it.each([
+    [problem(404, "pending_action.not_found")],
+    [problem(404, "inspection.not_found")],
+    [{ status: 404 }],
+  ])("still says the action is no longer available after the 404 %o", async (refusal) => {
+    openStored({ [cards]: { body: [pending(expiry)] }, [confirmRoute]: refusal });
+    const shown = await group(expiry.title);
+
+    await userEvent.click(button("Save expiry date"));
+
+    expect(await screen.findByText("This action is no longer available.")).toBeVisible();
+    expect(within(shown).queryByRole("button")).toBeNull();
+    expect(screen.queryByText(/isn't available anymore/)).toBeNull();
+  });
+
+  it.each([360, 1280])(
+    "shows a 1,000-character reason whole, with its line breaks, at %ipx",
+    async (width) => {
+      const paragraph =
+        "We replaced the blocked hand washing sink on Dec 21 and the supplier's invoice is attached to the maintenance log. ";
+      const reason = `${paragraph.repeat(4)}\n\n${paragraph.repeat(4)}\n- photo taken`
+        .padEnd(1000, ".")
+        .slice(0, 1000);
+      // What the details say never picks a label: this rejection still reads "Save review".
+      const details = [
+        { label: "Finding", value: "Hand washing sink is blocked" },
+        { label: "Decision", value: "Reject" },
+        { label: "New expiry", value: "Start inspection" },
+        { label: "Reason", value: reason },
+      ];
+      openStored({ [cards]: { body: [card({ ...pending(review), details })] } }, { width });
+
+      const shown = await group(review.title);
+      const values = within(shown).getAllByRole("definition");
+      expect(values.at(-1)?.textContent).toBe(reason);
+      values.forEach((value) =>
+        expect(value).toHaveClass("whitespace-pre-wrap", "wrap-break-word", "sm:col-span-2"),
+      );
+      expect(shown.innerHTML).not.toMatch(/line-clamp|truncate|overflow-|max-h-/);
+      expect(shown.querySelector("[tabindex='0'], details")).toBeNull();
+      expect(within(shown).queryByRole("button", { name: /more/i })).toBeNull();
+      expect(within(shown).getByRole("button", { name: "Save review" })).toBeVisible();
+      await expectNoAxeViolations();
+    },
+  );
+});
